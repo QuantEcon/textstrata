@@ -149,15 +149,20 @@ def test_engine_strata_in_scan(engine_repo, tmp_path):
     sync = by[("lectures/a.md", shas["sync"])]
     assert sync["tier"] == "ai-sync"
     assert (sync["engine_model"], sync["engine_tool_version"]) == ("alpha-2", "0.2.0")
-    # adjacent-commit mode: the doc commit is stamped from the state written seconds later
+    # b.md's translation moment is sync-signed ("Update translation: ..."): it is the
+    # initial draft, ai-initial (#18 option A), and keeps the stamp from the state file
+    # written seconds later (adjacent-commit mode)
     bdoc = by[("lectures/b.md", shas["b_doc"])]
-    assert bdoc["tier"] == "ai-sync"
+    assert bdoc["tier"] == "ai-initial"
     assert (bdoc["engine_model"], bdoc["engine_tool_version"]) == ("beta-1", "0.1.5")
-    # non-sync rows carry no stamp
+    # a translation moment without the machine's signature carries no stamp
     assert by[("lectures/a.md", shas["init"])]["engine_model"] is None
-    # per-version totals, ordered by first appearance
+    # per-version totals count re-syncs only, ordered by first appearance
     assert [(s["model"], s["tool_version"], s["sync_commits"]) for s in run["engine_strata"]] == [
-        ("beta-1", "0.1.5", 1), ("alpha-2", "0.2.0", 1)]
+        ("alpha-2", "0.2.0", 1)]
+    # baseline survival: b.md's prose at HEAD is the engine's first draft
+    docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
+    assert docs["lectures/b.md"]["baseline_survival_pct"] == 100.0
 
 
 def test_unpaired_lines_prose_gated(engine_repo, tmp_path):

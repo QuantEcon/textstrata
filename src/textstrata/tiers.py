@@ -1,10 +1,12 @@
 """Provenance tiers — *who* made a change — assigned per commit by precedence.
 
-    1. bot author (other than a declared AI agent), or the
+    1. the document's translation moment, whatever its author
+       or subject (a sync-signed or bot-authored first draft
+       included)                                                -> ai-initial
+    2. bot author (other than a declared AI agent), or the
        machine's sync signature                                 -> ai-sync
-    2. the document's translation moment                       -> ai-initial
-       (per-commit overrides are applied here: they may not reclassify machine
-        or baseline commits)
+       (per-commit overrides are applied next: they may not reclassify
+        baseline or machine commits)
     3. disclosed AI assistance: trailer, or an AI-agent author  -> ai-assisted
     4. author resolves to roster role `editor`                  -> human-editor
     5. author resolves to roster role `translator`              -> human-translator
@@ -14,7 +16,8 @@
     7. anything else, the maintainer included                   -> ai-assisted (default-deny)
 
 Content rules (1–2) outrank author rules (3–7): the translation moment is AI
-regardless of who committed it.
+regardless of who committed it, and it is the initial draft even when the
+engine committed it with its sync signature.
 """
 from __future__ import annotations
 
@@ -84,11 +87,15 @@ class TierContext:
                 return tier
         return None
 
+    def is_machine(self, c: Commit) -> bool:
+        """Bot author or sync signature (rule 2's test, independent of the translation moment)."""
+        return self.is_bot(c) or self.is_sync(c)
+
     def classify(self, c: Commit, translation_sha: str | None, before_translation: bool) -> str:
-        if self.is_bot(c) or self.is_sync(c):
-            return "ai-sync"
         if translation_sha and c.sha == translation_sha:
             return "ai-initial"
+        if self.is_machine(c):
+            return "ai-sync"
         ov = self.override_for(c)
         if ov is not None:
             return ov

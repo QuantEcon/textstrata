@@ -196,7 +196,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                    "adds": c.adds, "dels": c.dels, "prose_adds": 0, "prose_dels": 0,
                    "prose_chars_added": 0, "prose_chars_deleted": 0,
                    "engine_model": None, "engine_tool_version": None}
-            if tier == "ai-sync":
+            # the engine stamp goes on every machine-signed commit, a sync-signed
+            # translation moment (ai-initial) included; strata count ai-sync rows only
+            if tier == "ai-sync" or (tier == "ai-initial" and ctx.is_machine(c)):
                 if revs is None:
                     revs = state_timeline(repo, cfg.machine.state_dir, f)
                 if revs:

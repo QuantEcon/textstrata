@@ -83,6 +83,11 @@ def test_tier_precedence(tmp_path):
     assert ctx.classify(c("2" * 40, "dependabot[bot]", "d@bots"), T, False) == "ai-sync"
     # 2. the translation moment is AI regardless of committer
     assert ctx.classify(c(T, "Translator", "tr@example.org", "[solow] Translation"), T, False) == "ai-initial"
+    # ...and outranks the machine rule: a sync-signed or bot-authored first draft is
+    # ai-initial (#18 option A); the same signature on any other commit stays ai-sync
+    assert ctx.classify(c(T, "Engine", "e@example.org", "[translation-sync] solow"), T, False) == "ai-initial"
+    assert ctx.classify(c(T, "translator[bot]", "b@bots", "solow"), T, False) == "ai-initial"
+    assert ctx.classify(c("b" * 40, "Engine", "e@example.org", "[translation-sync] solow"), T, False) == "ai-sync"
     # overrides apply after 1–2 and before the author rules
     assert ctx.classify(c("ccc" + "0" * 37, "mmcky", "m@example.org"), T, False) == "human-translator"
     # 3. disclosure

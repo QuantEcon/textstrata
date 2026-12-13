@@ -15,8 +15,8 @@ Keeping the axes separate is what lets a translator's fix to a code comment be c
 
 Rules are applied in order; the first match wins. Content rules come before author rules, so a machine draft committed under a person's name is still machine.
 
-1. Bot author (other than a declared AI agent), or the machine's sync signature (subject regexes; optionally also a change under the state directory) → `ai-sync`
-2. The document's translation moment → `ai-initial`. Per-commit overrides (a reviewed data file) apply here and may not reclassify rules 1–2.
+1. The document's translation moment → `ai-initial`, whatever its author or subject: the commit that landed the machine's first draft is the initial translation even when it also carries the sync signature or a bot author, as it does in repositories the engine has managed from the start ([#18](https://github.com/QuantEcon/textstrata/issues/18), option A).
+2. Bot author (other than a declared AI agent), or the machine's sync signature (subject regexes; optionally also a change under the state directory) → `ai-sync`. Every sync-signed commit other than a translation moment stays here. Per-commit overrides (a reviewed data file) apply after this rule and may not reclassify rules 1–2.
 3. Disclosed AI assistance — a configured trailer (`AI-Assisted:`), or an AI-agent author → `ai-assisted`
 4. Author e-mail (or GitHub noreply handle) resolves to roster role `editor` → `human-editor`
 5. …to role `translator` → `human-translator`. A roster member named in a `Co-authored-by:` trailer on an otherwise non-roster commit is credited (the path for reviewers without accounts).
@@ -40,7 +40,7 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 | | Metric | Definition |
 |---|---|---|
 | S1 | Composition | prose lines at HEAD by tier of last author (`git blame -w -M`) |
-| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD |
+| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD. In an engine-managed repository the translation moment is the engine's own first draft (its state file's creation, `state-file` strategy), so this is the share of the reader's prose still as the engine first delivered it, and `ai-sync` is what later engine re-syncs replaced |
 | S3 | Derived review state | `machine-only` (no prose-changing roster commit since translation) → `human-touched` → `audit-stale` (≥ `review_state.stale_after_syncs` machine syncs since the last touch) |
 | S4 | Freshness | source commits since the state file's `source-sha` (only with a source repo and state directory) |
 | F1 | Human churn | prose lines added + deleted by roster-tier commits, per document — also in changed characters; normalise by machine-delivered lines or characters, against the engine strata below |
@@ -52,11 +52,12 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 
 ## Engine-version strata
 
-Each `ai-sync` commit is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
+Each `ai-sync` commit, and a translation-moment (`ai-initial`) commit that carries the machine's
+signature, is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's work per version (`engine_strata`: sync commits, prose and character churn, overwritten
+the machine's re-sync work per version — `ai-sync` rows only; an initial draft is stamped but not counted (`engine_strata`: sync commits, prose and character churn, overwritten
 prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
