@@ -165,3 +165,22 @@ def test_override_report(tmp_path):
     assert any(ln.startswith("override 1234567 matches 2 commits") for ln in report)
     assert any(ln.startswith("override fedcba9 not applied") and "ai-sync" in ln for ln in report)
     assert "override 7777777 matches no commit in the scanned histories" in report
+
+
+def test_overrides_file_shapes(tmp_path):
+    from textstrata.config import load_overrides
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\noverrides: ov.yml\n", encoding="utf-8")
+    cfg = load_config(p)
+    ov = tmp_path / "ov.yml"
+    # every entry commented out: no overrides, not a crash
+    ov.write_text("overrides:\n  # 8b97f8a: seed\n", encoding="utf-8")
+    assert load_overrides(cfg) == {}
+    ov.write_text("overrides: [8b97f8a]\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="must be a mapping"):
+        load_overrides(cfg)
+    # nested prefixes would match one commit and only one could apply
+    ov.write_text("overrides:\n  fbe627f: seed\n  fbe627f72: human-editor\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="fbe627f is a prefix of override fbe627f72"):
+        load_overrides(cfg)

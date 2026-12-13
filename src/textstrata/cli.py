@@ -37,8 +37,12 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         out = Path(a.out) if a.out else Path("out") / cfg.name
     if a.cmd == "scan":
-        with open(os.devnull, "w") as devnull:
-            run = scan(cfg, out, log=devnull if a.quiet else sys.stderr)
+        try:
+            with open(os.devnull, "w") as devnull:
+                run = scan(cfg, out, log=devnull if a.quiet else sys.stderr)
+        except ConfigError as e:   # e.g. a bad overrides file, read when the scan starts
+            print(f"config error: {e}", file=sys.stderr)
+            return 2
         print(json.dumps({k: run[k] for k in ("config", "head", "translated", "prose_lines",
                                                 "composition_pct", "review_state", "pairs")},
                          ensure_ascii=False))

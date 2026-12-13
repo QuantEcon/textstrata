@@ -6,6 +6,7 @@ is, which tiers the roster roles map to — so the analysis modules stay generic
 """
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -212,7 +213,11 @@ def load_overrides(cfg: Config) -> dict[str, str]:
     if p is None:
         return {}
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    entries = raw.get("overrides", raw) if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{p}: must be a mapping of SHA prefix -> tier (optionally under `overrides:`)")
+    entries = raw.get("overrides", raw) or {}   # `overrides:` with every entry commented out
+    if not isinstance(entries, dict):
+        raise ConfigError(f"{p}: `overrides` must be a mapping of SHA prefix -> tier")
     out: dict[str, str] = {}
     for sha, val in entries.items():
         prefix = sha_prefix(sha, f"{p}: override key")
@@ -222,4 +227,10 @@ def load_overrides(cfg: Config) -> dict[str, str]:
         if prefix in out:
             raise ConfigError(f"{p}: override {prefix} is listed twice")
         out[prefix] = tier
+    # nested prefixes would both match one commit and only the first would ever apply
+    keys = sorted(out)
+    for a, b in itertools.pairwise(keys):
+        if b.startswith(a):
+            raise ConfigError(f"{p}: override {a} is a prefix of override {b}; both would match "
+                              "the same commits and only one could apply — keep one")
     return out

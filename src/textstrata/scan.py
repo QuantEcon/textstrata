@@ -175,6 +175,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     head = head_sha(repo)
     files = ls_files(repo, cfg.files)
+    for doc in sorted(set(cfg.baseline.overrides) - set(files)):
+        print(f"  {doc}: baseline override for a document not in `files` ({cfg.files}); ignored",
+              file=log)
     print(f"{cfg.name}: {len(files)} documents at {head[:7]}", file=log)
 
     commit_rows: list[dict] = []

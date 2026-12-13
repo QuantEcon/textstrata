@@ -190,3 +190,25 @@ def test_unmatched_overrides_in_scan_log(engine_repo, tmp_path):
     assert "override deadbee matches no commit" in text
     assert "lectures/c.md: baseline override 0000000 matches no commit" in text
     assert shas["edit"][:7] not in text
+
+
+def test_baseline_override_outside_files_logged(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    cfg = make_cfg(repo, overrides={"lectures/typo.md": shas["init"][:7]})
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    assert "lectures/typo.md: baseline override for a document not in `files`" in log.read_text(encoding="utf-8")
+
+
+def test_cli_reports_bad_overrides_file(engine_repo, tmp_path, capsys):
+    from textstrata.cli import main
+    repo, _shas = engine_repo
+    (tmp_path / "ov.yml").write_text("overrides:\n  0123456: seed\n", encoding="utf-8")
+    cfg = tmp_path / "c.yml"
+    cfg.write_text(f"name: t\nrepo: {repo}\noverrides: ov.yml\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["scan", "-q", str(cfg), "-o", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config error: ") and "quote it" in err
+    assert not out.exists()   # nothing written
