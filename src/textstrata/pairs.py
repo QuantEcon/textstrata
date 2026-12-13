@@ -17,11 +17,13 @@ from .prose import Prose
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CODEISH = re.compile(r"^\s*(import |from |def |class |plt\.|ax\.|fig|np\.|pd\.|@|#|`{3}|\}\}|\{\{)|[=\[\]]")
-# A markdown heading of level 2+ is prose structure, not code. A level-1 `# ` line is
-# indistinguishable from a code comment by the line alone and stays code-like.
-HEADING = re.compile(r"^\s*#{2,6}\s")
-# Inline links and images: their brackets (and any `=` in the URL) are not code.
-MD_LINK = re.compile(r"!?\[[^\]\n]*\]\([^)\n]*\)")
+# A markdown heading of level 2+ (at most three leading spaces, as in CommonMark) is
+# prose structure, not code. A level-1 `# ` line is indistinguishable from a code
+# comment by the line alone and stays code-like; so does an indented `## ` comment.
+HEADING = re.compile(r"^ {0,3}#{2,6}\s")
+# Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
+# right after an identifier character, `]` or `)` is indexing (`results[k](t)`), not a link.
+MD_LINK = re.compile(r"(?<![A-Za-z0-9_\])])!?\[[^\]\n]*\]\([^)\n]*\)")
 PUNCT_ONLY = re.compile(r"[\d\s.,，。%$()（）:：;；*#\-—>]*")
 
 CATEGORIES = ("terminology", "fluency", "retranslation", "addition", "deletion",
