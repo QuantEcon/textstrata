@@ -1,10 +1,15 @@
 """Thin, cacheable wrappers over the git commands the analysis needs.
 
-Everything is plumbing-level and deterministic: `git log --follow --numstat`,
-`git show`, `git blame --line-porcelain`, `git diff -U0`. No network.
+The commands are porcelain (`git log --follow --numstat`, `git show`,
+`git blame --line-porcelain`, `git diff -U0`), and porcelain output depends on
+configuration. Every call therefore runs in a pinned environment: user and
+system configuration are neutralised (`_env`), and each setting the
+repository's own configuration could use to alter these commands' output is
+fixed on the command line (`PINNED` plus per-command flags). No network.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -18,8 +23,95 @@ class GitError(RuntimeError):
     pass
 
 
+# `-c` settings outrank every configuration file, the repository's own included.
+# Values are git's defaults, so a repository without configuration scans as before.
+PINNED: tuple[str, ...] = (
+    "core.quotepath=false",           # non-ASCII paths verbatim in ls-files and numstat
+    f"core.attributesFile={os.devnull}",  # no per-user attributes (diff drivers, -diff)
+    "core.fsmonitor=false",           # never run a configured hook command
+    "core.useReplaceRefs=true",
+    "color.ui=never",
+    "diff.algorithm=myers",           # also read by blame in newer git
+    "diff.indentHeuristic=true",      # read by diff and blame
+    "diff.interHunkContext=0",        # would merge nearby -U0 hunks
+    "diff.renames=true",              # `copies` would change --follow and --name-only
+    "diff.renameLimit=1000",
+    "diff.suppressBlankEmpty=false",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.relative=false",
+    "log.showRoot=true",              # false drops the root commit's numstat
+    "log.showSignature=false",        # true interleaves gpg output with the format
+    "i18n.logOutputEncoding=UTF-8",
+    "blame.markIgnoredLines=false",
+    "blame.markUnblamableLines=false",
+)
+
+# Options shared by every command that computes a diff: no colour, no external
+# diff or textconv driver, files always treated as text (a `-diff` attribute
+# would otherwise turn a document into "Binary files differ"), git's default
+# algorithm and rename detection, fixed prefixes.
+DIFF_OPTS: tuple[str, ...] = (
+    "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--diff-algorithm=myers",
+    "--indent-heuristic", "-M", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative",
+)
+# Commit-display options: no signatures, notes or decorations, UTF-8 output.
+LOG_OPTS: tuple[str, ...] = ("--no-show-signature", "--no-notes", "--no-decorate", "--encoding=UTF-8")
+
+_KEEP_ENV = {"GIT_EXEC_PATH"}
+
+
+def _env() -> dict[str, str]:
+    """The process environment with git's own variables removed and user/system config off.
+
+    Dropping every other `GIT_*` variable removes injected configuration
+    (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`), pathspec modes
+    (`GIT_LITERAL_PATHSPECS`, `GIT_ICASE_PATHSPECS`), repository redirection
+    (`GIT_DIR`, `GIT_WORK_TREE`), `GIT_EXTERNAL_DIFF` and `GIT_DIFF_OPTS`.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in _KEEP_ENV}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ATTR_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+@lru_cache(maxsize=1)
+def _safe_directories() -> tuple[str, ...]:
+    """The user's and system's `safe.directory` entries, carried over as `-c` settings.
+
+    Neutralising user and system configuration would otherwise also drop this
+    ownership gate; it decides only whether git agrees to read a repository,
+    never what the commands print.
+    """
+    out: list[str] = []
+    for scope in ("--system", "--global"):
+        r = subprocess.run(["git", "config", scope, "--get-all", "safe.directory"],
+                           cwd=os.path.abspath(os.sep), capture_output=True, check=False)
+        if r.returncode == 0:
+            out += [v for v in r.stdout.decode("utf-8", errors="replace").split("\n") if v]
+    return tuple(out)
+
+
+@lru_cache(maxsize=64)
+def _driver_pins(repo: str) -> tuple[str, ...]:
+    """`diff.<driver>.binary=false` for every diff driver the repository configures.
+
+    `--text` makes `-U0` diffs ignore a driver's `binary` setting, but numstat
+    still honours it and would report `-` for a document. (A `-diff` or
+    `binary` attribute in `.git/info/attributes` is not configuration and is
+    not neutralised here; it affects numstat's `adds`/`dels` only.)
+    """
+    r = subprocess.run(["git", "config", "--name-only", "--get-regexp", r"^diff\..+\.binary$"],
+                       cwd=repo, env=_env(), capture_output=True, check=False)
+    keys = r.stdout.decode("utf-8", errors="replace").split("\n") if r.returncode == 0 else []
+    return tuple(sorted({f"{k}=false" for k in keys if k}))
+
+
 def run(repo: Path, *args: str) -> str:
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, check=False)
+    cmd = ["git", "--no-pager"]
+    for kv in (*PINNED, *_driver_pins(str(repo)), *(f"safe.directory={d}" for d in _safe_directories())):
+        cmd += ["-c", kv]
+    r = subprocess.run([*cmd, *args], cwd=repo, env=_env(), capture_output=True, check=False)
     if r.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {r.stderr.decode(errors='replace')[:400]}")
     return r.stdout.decode("utf-8", errors="replace")
@@ -48,13 +140,13 @@ def head_sha(repo: Path) -> str:
 
 
 def ls_files(repo: Path, glob: str) -> list[str]:
-    return [p for p in run(repo, "ls-files", "--", glob).split("\n") if p]
+    return [p for p in run(repo, "ls-files", "-z", "--", glob).split("\0") if p]
 
 
 def file_history(repo: Path, path: str) -> list[Commit]:
     """Oldest-first commits touching `path`, following renames, with per-file numstat."""
-    out = run(repo, "log", "--follow", f"--format={REC}%H{SEP}%an{SEP}%ae{SEP}%aI{SEP}%s",
-              "--numstat", "--", path)
+    out = run(repo, "log", "--follow", *LOG_OPTS, *DIFF_OPTS, "--diff-merges=off",
+              f"--format={REC}%H{SEP}%an{SEP}%ae{SEP}%aI{SEP}%s", "--numstat", "--", path)
     commits: list[Commit] = []
     cur: Commit | None = None
     for line in out.splitlines():
@@ -81,7 +173,7 @@ def file_history(repo: Path, path: str) -> list[Commit]:
 @lru_cache(maxsize=4096)
 def _show_cached(repo: str, sha: str, path: str) -> str:
     try:
-        return run(Path(repo), "show", f"{sha}:{path}")
+        return run(Path(repo), "show", "--no-textconv", f"{sha}:{path}")
     except GitError:
         return ""
 
@@ -92,7 +184,7 @@ def show(repo: Path, sha: str, path: str) -> str:
 
 @lru_cache(maxsize=8192)
 def _meta_cached(repo: str, sha: str) -> tuple[str, str, str, str, str]:
-    out = run(Path(repo), "show", "-s", f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%b", sha)
+    out = run(Path(repo), "show", "-s", *LOG_OPTS, f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%b", sha)
     an, ae, date, subject, body = out.split(SEP, 4)
     return an, ae, date, subject, body
 
@@ -117,8 +209,14 @@ def parse_trailers(body: str) -> dict[str, list[str]]:
 
 @lru_cache(maxsize=8192)
 def changed_paths(repo: Path | str, sha: str) -> tuple[str, ...]:
-    out = run(Path(repo), "show", "--name-only", "--format=", sha)
+    out = run(Path(repo), "show", *LOG_OPTS, *DIFF_OPTS, "--cc", "--name-only", "--format=", sha)
     return tuple(p for p in out.split("\n") if p)
+
+
+def clear_caches() -> None:
+    """Forget cached git output, so a new scan sees the repository's configuration afresh."""
+    for f in (_safe_directories, _driver_pins, _show_cached, _meta_cached, changed_paths):
+        f.cache_clear()
 
 
 BLAME_HDR = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)")
@@ -126,7 +224,8 @@ BLAME_HDR = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)")
 
 def blame_lines(repo: Path, rev: str, path: str) -> list[tuple[str, int, str]]:
     """[(sha, final_line_no, text)] for `path` at `rev`, whitespace- and move-insensitive."""
-    out = run(repo, "blame", "-w", "-M", "--line-porcelain", rev, "--", path)
+    out = run(repo, "blame", "-w", "-M", "--no-textconv", "--ignore-revs-file=",
+              "--line-porcelain", rev, "--", path)
     rows: list[tuple[str, int, str]] = []
     cur_sha, cur_ln = None, 0
     for line in out.splitlines():
@@ -139,9 +238,9 @@ def blame_lines(repo: Path, rev: str, path: str) -> list[tuple[str, int, str]]:
 
 
 def diff_u0(repo: Path, sha: str, path: str) -> str:
-    return run(repo, "diff", "-U0", f"{sha}^", sha, "--", path)
+    return run(repo, "diff", *DIFF_OPTS, "-U0", "--inter-hunk-context=0", f"{sha}^", sha, "--", path)
 
 
 def log_range(repo: Path, rng: str, path: str) -> list[tuple[str, str, str]]:
-    out = run(repo, "log", f"--format=%H{SEP}%aI{SEP}%s", rng, "--", path)
+    out = run(repo, "log", *LOG_OPTS, f"--format=%H{SEP}%aI{SEP}%s", rng, "--", path)
     return [tuple(ln.split(SEP, 2)) for ln in out.splitlines() if ln.strip()]  # type: ignore[misc]

@@ -1,0 +1,96 @@
+"""Scan artefacts do not depend on git configuration (user, system or repository-local)."""
+import os
+import subprocess
+
+from textstrata.config import Config
+from textstrata.scan import scan
+
+
+def git(repo, *args, date=None, author=("Engine", "engine@example.org")):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_AUTHOR_NAME=author[0], GIT_AUTHOR_EMAIL=author[1],
+               GIT_COMMITTER_NAME=author[0], GIT_COMMITTER_EMAIL=author[1],
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    if date:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
+    r = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def commit(repo, msg, date, **kw):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", msg, date=date, **kw)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def build(repo):
+    (repo / "lectures").mkdir(parents=True)
+    git(repo, "init", "-q")
+    a = repo / "lectures" / "a.md"
+    a.write_text("# Lecture\n\nEnglish seed text.\n\n```python\nx = 1\n```\n", encoding="utf-8")
+    # a non-ASCII document name: quoted by default in ls-files and numstat
+    (repo / "lectures" / "讲座.md").write_text("# 讲座\n\n第一稿的文字。\n", encoding="utf-8")
+    commit(repo, "Seed", "2026-01-01T00:00:00Z")
+    a.write_text("# 讲座\n\n机器翻译的第一稿，内容很长。\n\n第二段的文字。\n\n"
+                 "```python\nx = 1\n```\n\n第三段的文字。\n", encoding="utf-8")
+    commit(repo, "Translate", "2026-02-01T00:00:00Z")
+    # a rename followed by edits from a non-ASCII author (log output encoding)
+    git(repo, "mv", "lectures/a.md", "lectures/b.md")
+    commit(repo, "Rename", "2026-02-15T00:00:00Z")
+    b = repo / "lectures" / "b.md"
+    b.write_text("# 讲座\n\n人工修订的第一稿，内容很长。\n\n第二段的文字。\n\n"
+                 "```python\nx = 2\n```\n\n第三段的文字，补充了一句。\n", encoding="utf-8")
+    edit = commit(repo, "Edit by hand", "2026-03-01T00:00:00Z", author=("Zoë Ñandú", "z@example.org"))
+    (repo / "lectures" / "讲座.md").write_text("# 讲座\n\n修订后的文字。\n", encoding="utf-8")
+    commit(repo, "Edit the other lecture", "2026-03-02T00:00:00Z")
+    return edit
+
+
+HOSTILE = {
+    "color.ui": "always", "color.diff": "always", "diff.algorithm": "patience",
+    "core.quotepath": "true", "diff.noprefix": "true", "diff.mnemonicPrefix": "true",
+    "diff.interHunkContext": "10", "diff.context": "5", "diff.renames": "copies",
+    "diff.renameLimit": "1", "diff.indentHeuristic": "false", "diff.external": "echo hijacked",
+    "diff.hostile.textconv": "sed s/的/地/g", "diff.hostile.binary": "true",
+    "log.showRoot": "false", "log.showSignature": "true", "log.decorate": "full",
+    "i18n.logOutputEncoding": "ISO-8859-1", "blame.markUnblamableLines": "true",
+    "blame.markIgnoredLines": "true", "core.attributesFile": "/nonexistent",
+}
+
+
+def artefacts(out):
+    files = {p.name: p.read_bytes() for p in sorted(out.iterdir())}
+    files["run.json"] = b"\n".join(ln for ln in files["run.json"].splitlines() if b'"scanned_at"' not in ln)
+    return files
+
+
+def test_scan_ignores_git_configuration(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    edit = build(repo)
+    cfg = Config(name="t", repo=repo, base_dir=repo)
+    with open(os.devnull, "w") as devnull:
+        scan(cfg, tmp_path / "clean", log=devnull)
+        clean = artefacts(tmp_path / "clean")
+        # repository-local configuration and attributes
+        for k, v in HOSTILE.items():
+            git(repo, "config", k, v)
+        (repo / ".git" / "info" / "attributes").write_text("*.md diff=hostile\n", encoding="utf-8")
+        (repo / ".git-blame-ignore-revs").write_text(edit + "\n", encoding="utf-8")
+        git(repo, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+        # and user configuration, a configured global file and injected parameters
+        user = tmp_path / "gitconfig"
+        user.write_text("[color]\n\tui = always\n[diff]\n\talgorithm = histogram\n", encoding="utf-8")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user))
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.quotepath")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+        monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+        scan(cfg, tmp_path / "hostile", log=devnull)
+    hostile = artefacts(tmp_path / "hostile")
+    assert hostile == clean
+    # and the clean scan saw what the fixture holds: both documents, the edit's pairs
+    docs = clean["documents.json"].decode("utf-8")
+    assert "lectures/讲座.md" in docs and "lectures/b.md" in docs
+    assert edit[:8].encode() in clean["pairs.jsonl"]
+
