@@ -196,15 +196,16 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                    "adds": c.adds, "dels": c.dels, "prose_adds": 0, "prose_dels": 0,
                    "prose_chars_added": 0, "prose_chars_deleted": 0,
                    "engine_model": None, "engine_tool_version": None}
-            # the engine stamp goes on every machine-signed commit, a sync-signed
-            # translation moment (ai-initial) included; strata count ai-sync rows only
-            if tier == "ai-sync" or (tier == "ai-initial" and ctx.is_machine(c)):
+            # the engine stamp goes on every sync and on every initial draft that has a
+            # state record at its date (same rule); strata count them separately
+            if tier in ("ai-sync", "ai-initial"):
                 if revs is None:
                     revs = state_timeline(repo, cfg.machine.state_dir, f)
                 if revs:
                     st = engine_version_at(revs, c.date)
-                    row["engine_model"] = st.get("model")
-                    row["engine_tool_version"] = st.get("tool-version")
+                    if tier == "ai-sync" or st:
+                        row["engine_model"] = st.get("model")
+                        row["engine_tool_version"] = st.get("tool-version")
             commit_rows.append(row)
         d = DocResult(path=f, translated=t_sha is not None, translation_sha=t_sha,
                       translation_date=t_date, n_commits=len(hist))
@@ -373,21 +374,26 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                 except GitError:
                     pass
 
-    # ---- engine-version strata over the machine's sync work -----------------------------
+    # ---- engine-version strata over the machine's work ----------------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine
-    # history, or no state file for the document)
+    # history, or no state file for the document). Stamped initial drafts are counted
+    # in `initial_commits` only; the churn and overwrite totals are re-sync work.
     strata: dict[tuple, dict] = {}
     for r in commit_rows:
-        if r["tier"] != "ai-sync":
+        initial = r["tier"] == "ai-initial"
+        if not (r["tier"] == "ai-sync" or (initial and r["engine_model"] is not None)):
             continue
         key = (r["engine_model"], r["engine_tool_version"])
         s = strata.setdefault(key, {"model": key[0] or "unrecorded",
                                     "tool_version": key[1] or "unrecorded",
-                                    "_shas": set(), "_first": r["date"],
+                                    "_shas": set(), "_initial": set(), "_first": r["date"],
                                     "prose_churn": 0, "prose_char_churn": 0,
                                     "overwrote_prose_by_prior_tier": Counter()})
-        s["_shas"].add(r["sha"])
         s["_first"] = min(s["_first"], r["date"], key=datetime.fromisoformat)
+        if initial:
+            s["_initial"].add(r["sha"])
+            continue
+        s["_shas"].add(r["sha"])
         s["prose_churn"] += r["prose_adds"] + r["prose_dels"]
         s["prose_char_churn"] += r["prose_chars_added"] + r["prose_chars_deleted"]
     for sha, rec in overwrites.items():
@@ -398,7 +404,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             for dd in rec["documents"].values():
                 strata[key]["overwrote_prose_by_prior_tier"].update(dd["prose_deleted_by_prior_tier"])
     engine_strata = [{"model": s["model"], "tool_version": s["tool_version"],
-                      "sync_commits": len(s["_shas"]), "prose_churn": s["prose_churn"],
+                      "sync_commits": len(s["_shas"]), "initial_commits": len(s["_initial"]),
+                      "prose_churn": s["prose_churn"],
                       "prose_char_churn": s["prose_char_churn"],
                       "overwrote_prose_by_prior_tier": dict(s["overwrote_prose_by_prior_tier"])}
                      for _key, s in sorted(strata.items(),

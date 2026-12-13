@@ -40,7 +40,7 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 | | Metric | Definition |
 |---|---|---|
 | S1 | Composition | prose lines at HEAD by tier of last author (`git blame -w -M`) |
-| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD. In an engine-managed repository the translation moment is the engine's own first draft (its state file's creation, `state-file` strategy), so this is the share of the reader's prose still as the engine first delivered it, and `ai-sync` is what later engine re-syncs replaced |
+| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD. In a repository the engine has managed since a document's first translation, the translation moment is the engine's own first draft (its state file's creation, `state-file` strategy), so this is the share of the reader's prose still as the engine first delivered it, and `ai-sync` is what later engine re-syncs replaced. Where the engine took over a document translated before it (pre-engine history), the state file is first written by a later resync, and that resync becomes the moment and so `ai-initial`; a `baseline.overrides` entry corrects such a document |
 | S3 | Derived review state | `machine-only` (no prose-changing roster commit since translation) → `human-touched` → `audit-stale` (≥ `review_state.stale_after_syncs` machine syncs since the last touch) |
 | S4 | Freshness | source commits since the state file's `source-sha` (only with a source repo and state directory) |
 | F1 | Human churn | prose lines added + deleted by roster-tier commits, per document — also in changed characters; normalise by machine-delivered lines or characters, against the engine strata below |
@@ -52,16 +52,17 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 
 ## Engine-version strata
 
-Each `ai-sync` commit, and a translation-moment (`ai-initial`) commit that carries the machine's
-signature, is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
+Each `ai-sync` commit, and each translation-moment (`ai-initial`) commit for which the rule below
+finds a state record, is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's re-sync work per version — `ai-sync` rows only; an initial draft is stamped but not counted (`engine_strata`: sync commits, prose and character churn, overwritten
+the machine's work per version (`engine_strata`: `sync_commits` counts `ai-sync` commits, `initial_commits` counts stamped initial drafts, so a version that only drafted still appears; the remaining totals are re-sync work only: prose and character churn, overwritten
 prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
-stay distinguishable.
+stay distinguishable. An initial draft with no state record (a translation that predates the engine) carries no stamp and
+is not counted in any stratum.
 
 ## The PR-API channel
 

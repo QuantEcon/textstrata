@@ -46,7 +46,7 @@ class TierContext:
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
         self._roles = dict(self.cfg.people.roles)
 
-    # --- rule 1 -----------------------------------------------------------------
+    # --- rule 2 (rule 1, the translation moment, is checked in classify) ------------
     def is_bot(self, c: Commit) -> bool:
         # declared AI agents (rule 3) are not "the machine": their commits are AI-assisted, not sync
         if self.is_agent(c):

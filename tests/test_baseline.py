@@ -155,11 +155,17 @@ def test_engine_strata_in_scan(engine_repo, tmp_path):
     bdoc = by[("lectures/b.md", shas["b_doc"])]
     assert bdoc["tier"] == "ai-initial"
     assert (bdoc["engine_model"], bdoc["engine_tool_version"]) == ("beta-1", "0.1.5")
-    # a translation moment without the machine's signature carries no stamp
-    assert by[("lectures/a.md", shas["init"])]["engine_model"] is None
-    # per-version totals count re-syncs only, ordered by first appearance
-    assert [(s["model"], s["tool_version"], s["sync_commits"]) for s in run["engine_strata"]] == [
-        ("alpha-2", "0.2.0", 1)]
+    # every initial draft with a state record at its date is stamped, signed or not
+    init = by[("lectures/a.md", shas["init"])]
+    assert (init["tier"], init["engine_model"], init["engine_tool_version"]) == ("ai-initial", "alpha-1", "0.1.0")
+    # c.md has no state file (untranslated under state-file): nothing to stamp
+    assert by[("lectures/c.md", shas["c_doc"])]["engine_model"] is None
+    # per-version totals, ordered by first appearance: re-syncs in sync_commits, initial
+    # drafts in initial_commits, so a version that only drafted still appears
+    assert [(s["model"], s["tool_version"], s["sync_commits"], s["initial_commits"])
+            for s in run["engine_strata"]] == [
+        ("alpha-1", "0.1.0", 0, 1), ("beta-1", "0.1.5", 0, 1), ("alpha-2", "0.2.0", 1, 0)]
+    assert run["engine_strata"][0]["prose_churn"] == 0
     # baseline survival: b.md's prose at HEAD is the engine's first draft
     docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
     assert docs["lectures/b.md"]["baseline_survival_pct"] == 100.0

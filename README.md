@@ -20,7 +20,7 @@ It was built for [QuantEcon](https://quantecon.org)'s machine-translated lecture
 ## How it works
 
 1. **Translation moment.** Per document, the first revision whose target-script ratio exceeds a threshold is the machine baseline — *content* locates it, so a machine draft committed under a person's name is still classified as machine.
-2. **Tiers by precedence.** Bot or machine sync signature → `ai-sync`; the translation moment → `ai-initial`; disclosed AI assistance (`AI-Assisted:` trailer, agent author) → `ai-assisted`; author resolves to a roster role → `human-editor` / `human-translator`; before the translation moment → `seed`; everything else → `ai-assisted` (default-deny). Content rules outrank author rules.
+2. **Tiers by precedence.** The translation moment → `ai-initial` (even when it carries the machine's sync signature or a bot author); bot or machine sync signature → `ai-sync`; disclosed AI assistance (`AI-Assisted:` trailer, agent author) → `ai-assisted`; author resolves to a roster role → `human-editor` / `human-translator`; before the translation moment → `seed`; everything else → `ai-assisted` (default-deny). Content rules outrank author rules.
 3. **Prose-only blame.** `git blame -w -M` at HEAD, restricted to lines containing the target script, so code, math, directives and blank lines don't dilute the shares.
 4. **Pairs.** Each non-machine commit's `-U0` diff is split into hunks, lines are paired by similarity, and each pair is categorised by a deterministic string rule and mined for short recurring substitutions.
 5. **Overwrites.** For each machine sync, the prose lines it deleted are blamed at the parent commit to find whose words were replaced.
