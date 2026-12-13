@@ -42,6 +42,9 @@ class TierContext:
         self._agents = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.authors]
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
         self._roles = dict(self.cfg.people.roles)
+        self._seen: set[str] = set()                    # every commit classified
+        self._shadowed: dict[str, set[str]] = {}        # override -> {sha, tier} rules 1-2 kept
+        self._applied: set[str] = set()                 # overrides that decided a tier
 
     # --- rule 1 -----------------------------------------------------------------
     def is_bot(self, c: Commit) -> bool:
@@ -81,13 +84,42 @@ class TierContext:
     def override_for(self, c: Commit) -> str | None:
         for prefix, tier in self.overrides.items():
             if c.sha.startswith(prefix):
+                self._applied.add(prefix)
                 return tier
         return None
 
+    def override_report(self) -> list[str]:
+        """Scan-log lines for per-commit overrides that cannot apply as written.
+
+        An override is reported when it matches no classified commit, more than
+        one distinct commit, or only commits that rules 1–2 keep. One commit
+        appearing in several documents' histories is one match.
+        """
+        lines = []
+        for prefix in sorted(self.overrides):
+            matched = sorted(s for s in self._seen if s.startswith(prefix))
+            if not matched:
+                lines.append(f"override {prefix} matches no commit in the scanned histories")
+            elif len(matched) > 1:
+                lines.append(f"override {prefix} matches {len(matched)} commits "
+                             f"({', '.join(m[:12] for m in matched)}); lengthen the prefix")
+            elif prefix in self._shadowed and prefix not in self._applied:
+                lines.append(f"override {prefix} not applied: {', '.join(sorted(self._shadowed[prefix]))} "
+                             "(machine and baseline rules cannot be overridden)")
+        return lines
+
+    def _note_shadowed(self, c: Commit, tier: str) -> None:
+        for prefix in self.overrides:
+            if c.sha.startswith(prefix):
+                self._shadowed.setdefault(prefix, set()).add(f"{c.sha[:12]} is {tier}")
+
     def classify(self, c: Commit, translation_sha: str | None, before_translation: bool) -> str:
+        self._seen.add(c.sha)
         if self.is_bot(c) or self.is_sync(c):
+            self._note_shadowed(c, "ai-sync")
             return "ai-sync"
         if translation_sha and c.sha == translation_sha:
+            self._note_shadowed(c, "ai-initial")
             return "ai-initial"
         ov = self.override_for(c)
         if ov is not None:

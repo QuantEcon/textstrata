@@ -175,3 +175,18 @@ def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     assert ("code-or-markup", "y = 2") in got
     assert all(p["taxonomy"] == "formatting" for p in mine if p["category"] == "code-or-markup")
     assert not any(p["category"] == "deletion" for p in mine)
+
+
+def test_unmatched_overrides_in_scan_log(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  deadbee: seed\n  '{shas['edit'][:7]}': human-editor\n", encoding="utf-8")
+    cfg = make_cfg(repo, overrides={"lectures/c.md": "0000000"})
+    cfg.overrides_file = str(ov)
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    text = log.read_text(encoding="utf-8")
+    assert "override deadbee matches no commit" in text
+    assert "lectures/c.md: baseline override 0000000 matches no commit" in text
+    assert shas["edit"][:7] not in text

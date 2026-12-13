@@ -60,3 +60,14 @@ overrides:
 ```
 
 Overrides apply after the machine and baseline rules (which they cannot reclassify) and before the author rules. Keep them few and annotated: every entry is a claim that the rules got a commit wrong.
+
+## SHA prefixes
+
+Every SHA in an overrides file key and in `baseline.overrides` is a prefix of **7 to 40 hex digits**; shorter prefixes and non-hex values are a config error, and upper case is folded to lower case. **Quote an all-digit SHA**: YAML reads an unquoted `0123456` as the octal number 42798 (and `1234567` as an integer), which would never match a commit, so a SHA that arrives as a number is a config error that says to quote it (`'0123456': seed`).
+
+An entry that cannot apply is named in the scan log, never silently ignored:
+
+- a per-commit override that matches no commit in the scanned histories, or more than one distinct commit (one commit appearing in several documents' histories is one match), or only commits that the machine and baseline rules keep;
+- a `baseline.overrides` entry that matches no commit in its document's history (the document is then untranslated) or more than one (the newest is used).
+
+Lengthen an ambiguous prefix; delete or correct an unmatched one.

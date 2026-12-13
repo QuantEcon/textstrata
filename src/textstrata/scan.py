@@ -132,6 +132,11 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
         if t_sha is None:
             print(f"  {f}: baseline override {forced} matches no commit in its history; "
                   "treated as untranslated", file=log)
+        matched = sorted({c.sha for c in hist if c.sha.startswith(forced)})
+        if len(matched) > 1:
+            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+                  f"({', '.join(m[:12] for m in matched)}); using the newest, {str(t_sha)[:12]}; "
+                  "lengthen the prefix", file=log)
         return t_sha, t_date
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log)
@@ -370,6 +375,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                     d.source["pending_subjects"] = [s for _h, _d, s in pend][:5]
                 except GitError:
                     pass
+
+    for line in ctx.override_report():
+        print(f"  {line}", file=log)
 
     # ---- engine-version strata over the machine's sync work -----------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine
