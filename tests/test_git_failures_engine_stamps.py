@@ -122,3 +122,56 @@ def test_failed_git_diff_is_logged(repo, tmp_path, monkeypatch):
     # the gap is real: b.md's sync contributes no overwrite evidence
     ow = json.loads((tmp_path / "out" / "overwrites.json").read_text(encoding="utf-8"))
     assert list(ow[shas["sync"]]["documents"]) == ["lectures/a.md"]
+
+
+def failures(log):
+    return [ln.strip() for ln in log.getvalue().splitlines() if "fatal" in ln]
+
+
+def test_failed_parent_blame_is_logged_on_rename_sync(repo, tmp_path):
+    # a sync that renames the document: the new path does not exist at the parent,
+    # so the overwrite blame there fails for real (no monkeypatch)
+    repo, _shas = repo
+    git(repo, "mv", "lectures/b.md", "lectures/c.md")
+    sha = commit(repo, "[translation-sync] rename b", "2025-03-01T00:00:00+00:00")
+    log = io.StringIO()
+    scan(make_cfg(repo), tmp_path / "out", log=log)
+    got = failures(log)
+    assert len(got) == 1
+    assert got[0].startswith(f"lectures/c.md @ {sha[:7]}: git blame ")
+    assert "no such path lectures/c.md" in got[0]
+
+
+def test_failed_state_timeline_show_is_logged(repo, tmp_path):
+    # the state file's deletion is in its history; reading it there fails, and the
+    # log names the document as well as the state file
+    repo, _shas = repo
+    (repo / ".translate" / "state" / "a.md.yml").unlink()
+    sha = commit(repo, "Drop a's state file", "2025-03-01T00:00:00+00:00")
+    log = io.StringIO()
+    scan(make_cfg(repo), tmp_path / "out", log=log)
+    got = failures(log)
+    assert len(got) == 1
+    assert got[0].startswith(f"lectures/a.md (state file .translate/state/a.md.yml) @ {sha[:7]}: git show ")
+
+
+def test_failed_source_log_range_is_logged(repo, tmp_path):
+    repo, _shas = repo
+    src = tmp_path / "source"
+    src.mkdir()
+    git(src, "init", "-q")
+    write(src, "lectures/b.md", "# B\n\nEnglish.\n")
+    commit(src, "Source", "2025-01-01T00:00:00+00:00")
+    # a source-sha the source repository does not have
+    write(repo, ".translate/state/b.md.yml", "model: beta\ntool-version: 2.1\nsource-sha: 0123456789abcdef\n")
+    commit(repo, "Record a bad source-sha", "2025-03-01T00:00:00+00:00")
+    cfg = make_cfg(repo)
+    cfg.source.repo = str(src)
+    log = io.StringIO()
+    run_docs = scan(cfg, tmp_path / "out", log=log)
+    assert run_docs["translated"] == 2
+    got = failures(log)
+    assert len(got) == 1
+    assert got[0].startswith("lectures/b.md @ 0123456: git log ")
+    docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
+    assert docs["lectures/b.md"]["source"]["pending_commits"] is None

@@ -102,7 +102,8 @@ def state_timeline(repo: Path, state_dir: str | None, doc: str,
     if not state_dir:
         return []
     path = state_dir.rstrip("/") + "/" + Path(doc).name + ".yml"
-    return [(c.date, parse_state(show(repo, c.sha, c.path, git_failed(log, path, c.sha) if log else None)))
+    where = f"{doc} (state file {path})"
+    return [(c.date, parse_state(show(repo, c.sha, c.path, git_failed(log, where, c.sha) if log else None)))
             for c in file_history(repo, path)]
 
 

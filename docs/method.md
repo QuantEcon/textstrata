@@ -66,7 +66,9 @@ A sync that touches several documents is stamped per document, from each documen
 `overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
 first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
 to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
-path, so two documents with one name in different folders share a record.
+path, so two documents with one name in different folders share a record, and a renamed document is
+looked up under its current name only: if no state file carries that name (the engine kept the old one),
+all of the document's syncs read `unrecorded`, not only those after the rename.
 
 A git call that fails during a scan (`git show`, `git diff`, a blame at the parent, a source-log range)
 is written to the scan log with the document and commit, so a gap in the numbers is visible; the scan
