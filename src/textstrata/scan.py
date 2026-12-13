@@ -66,6 +66,13 @@ class DocResult:
     source: dict = field(default_factory=dict)                       # staleness vs source repo
 
 
+def git_failed(log, doc: str, sha: str):
+    """An `on_error` callback that writes a failed git call to the scan log with its context."""
+    def report(err: str) -> None:
+        print(f"  {doc} @ {sha[:7]}: {' '.join(err.split())}", file=log)
+    return report
+
+
 def _days(a: str, b: str) -> int:
     return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).days
 
@@ -89,12 +96,14 @@ def read_state(repo: Path, state_dir: str | None, doc: str) -> dict[str, str]:
     return parse_state(p.read_text(encoding="utf-8"))
 
 
-def state_timeline(repo: Path, state_dir: str | None, doc: str) -> list[tuple[str, dict[str, str]]]:
+def state_timeline(repo: Path, state_dir: str | None, doc: str,
+                   log=None) -> list[tuple[str, dict[str, str]]]:
     """(date, fields) for every revision of the document's state file, oldest first."""
     if not state_dir:
         return []
     path = state_dir.rstrip("/") + "/" + Path(doc).name + ".yml"
-    return [(c.date, parse_state(show(repo, c.sha, c.path))) for c in file_history(repo, path)]
+    return [(c.date, parse_state(show(repo, c.sha, c.path, git_failed(log, path, c.sha) if log else None)))
+            for c in file_history(repo, path)]
 
 
 def engine_version_at(revs: list[tuple[str, dict[str, str]]], date: str) -> dict[str, str]:
@@ -136,7 +145,7 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log)
     for c in hist:  # script-jump
-        if prose.is_translated(show(repo, c.sha, c.path)):
+        if prose.is_translated(show(repo, c.sha, c.path, git_failed(log, f, c.sha))):
             return c.sha, c.date
     return None, None
 
@@ -198,7 +207,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                    "engine_model": None, "engine_tool_version": None}
             if tier == "ai-sync":
                 if revs is None:
-                    revs = state_timeline(repo, cfg.machine.state_dir, f)
+                    revs = state_timeline(repo, cfg.machine.state_dir, f, log)
                 if revs:
                     st = engine_version_at(revs, c.date)
                     row["engine_model"] = st.get("model")
@@ -230,7 +239,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         hist = histories[f]
         # composition at HEAD, prose lines only
         comp: Counter = Counter()
-        head_text = show(repo, "HEAD", f)
+        head_text = show(repo, "HEAD", f, git_failed(log, f, head))
         d.lines_head = head_text.count("\n")
         for sha, _ln, text in blame_lines(repo, "HEAD", f):
             if prose.is_prose(text):
@@ -242,7 +251,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         d.baseline_survival_pct = d.composition_pct.get("ai-initial", 0.0)
         # similarity initial -> HEAD
         t_path = next((c.path for c in hist if c.sha == d.translation_sha), f)
-        init_lines = show(repo, d.translation_sha, t_path).splitlines()  # type: ignore[arg-type]
+        init_lines = show(repo, d.translation_sha, t_path,  # type: ignore[arg-type]
+                          git_failed(log, f, d.translation_sha)).splitlines()
         head_lines = head_text.splitlines()
         if init_lines and head_lines:
             d.similarity_initial_head = round(
@@ -257,7 +267,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             tier = tier_of[(f, c.sha)]
             try:
                 hunks = parse_hunks(diff_u0(repo, c.sha, c.path))
-            except GitError:
+            except GitError as e:
+                # the commit's churn, pairs and overwrites are missing from the numbers: say so
+                git_failed(log, f, c.sha)(str(e))
                 continue
             p_adds = sum(1 for h in hunks for ln in h.new if prose.is_prose(ln))
             p_dels = sum(1 for h in hunks for ln in h.old if prose.is_prose(ln))
@@ -282,7 +294,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                 # what did the machine replace? blame the deleted prose lines at the parent
                 try:
                     parent_blame = {ln: sha for sha, ln, _t in blame_lines(repo, f"{c.sha}^", c.path)}
-                except GitError:
+                except GitError as e:
+                    git_failed(log, f, c.sha)(str(e))
                     parent_blame = {}
                 prior: Counter = Counter()
                 examples: list[dict] = []
@@ -300,8 +313,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                                              "after": (h.new[i].strip()[:160] if i < len(h.new) else "")})
                 if prior:
                     overwrites.setdefault(c.sha, {"date": c.date, "subject": c.subject, "documents": {}})
+                    # each document carries the record its own state file holds for this sync
                     overwrites[c.sha]["documents"][f] = {"prose_deleted_by_prior_tier": dict(prior),
-                                                         "examples": examples}
+                                                         "examples": examples,
+                                                         "engine_model": row["engine_model"],
+                                                         "engine_tool_version": row["engine_tool_version"]}
                 continue
             if tier == "seed":
                 continue
@@ -368,8 +384,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                     pend = log_range(src_repo, f"{st['source-sha']}..HEAD", f)
                     d.source["pending_commits"] = len(pend)
                     d.source["pending_subjects"] = [s for _h, _d, s in pend][:5]
-                except GitError:
-                    pass
+                except GitError as e:
+                    git_failed(log, f, st["source-sha"])(str(e))
 
     # ---- engine-version strata over the machine's sync work -----------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine
@@ -389,11 +405,12 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         s["prose_churn"] += r["prose_adds"] + r["prose_dels"]
         s["prose_char_churn"] += r["prose_chars_added"] + r["prose_chars_deleted"]
     for sha, rec in overwrites.items():
+        # top-level stamp: the first document's record (kept for compatibility)
         row = rows_by_key[(next(iter(rec["documents"])), sha)]
         rec["engine_model"], rec["engine_tool_version"] = row["engine_model"], row["engine_tool_version"]
-        key = (row["engine_model"], row["engine_tool_version"])
-        if key in strata:
-            for dd in rec["documents"].values():
+        for dd in rec["documents"].values():
+            key = (dd["engine_model"], dd["engine_tool_version"])
+            if key in strata:
                 strata[key]["overwrote_prose_by_prior_tier"].update(dd["prose_deleted_by_prior_tier"])
     engine_strata = [{"model": s["model"], "tool_version": s["tool_version"],
                       "sync_commits": len(s["_shas"]), "prose_churn": s["prose_churn"],

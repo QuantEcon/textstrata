@@ -62,6 +62,16 @@ A sync with no state record — pre-engine history, or a document the engine doe
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
 
+A sync that touches several documents is stamped per document, from each document's own state file:
+`overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
+first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
+to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
+path, so two documents with one name in different folders share a record.
+
+A git call that fails during a scan (`git show`, `git diff`, a blame at the parent, a source-log range)
+is written to the scan log with the document and commit, so a gap in the numbers is visible; the scan
+carries on without that commit's contribution.
+
 ## The PR-API channel
 
 Squash merges hide in-PR human cleanup and closed-unmerged PRs carry review comments no commit records.

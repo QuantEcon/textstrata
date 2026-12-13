@@ -79,15 +79,19 @@ def file_history(repo: Path, path: str) -> list[Commit]:
 
 
 @lru_cache(maxsize=4096)
-def _show_cached(repo: str, sha: str, path: str) -> str:
+def _show_cached(repo: str, sha: str, path: str) -> tuple[str, str | None]:
     try:
-        return run(Path(repo), "show", f"{sha}:{path}")
-    except GitError:
-        return ""
+        return run(Path(repo), "show", f"{sha}:{path}"), None
+    except GitError as e:
+        return "", str(e)
 
 
-def show(repo: Path, sha: str, path: str) -> str:
-    return _show_cached(str(repo), sha, path)
+def show(repo: Path, sha: str, path: str, on_error=None) -> str:
+    """`path` at `sha`; "" when git fails, after passing the error to `on_error` if given."""
+    text, err = _show_cached(str(repo), sha, path)
+    if err is not None and on_error is not None:
+        on_error(err)
+    return text
 
 
 @lru_cache(maxsize=8192)
