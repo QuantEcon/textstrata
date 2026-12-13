@@ -135,6 +135,13 @@ def test_headings_and_links_are_prose_edits():
     # is read as a comment), indexing and assignment outside a link
     assert categorise("# Update wealth", "# 更新财富", p)[0] == "localise-code-label"
     assert categorise("    # Update wealth", "    # 更新财富", p)[0] == "localise-code-label"
+    # an indented `## ` line is a code comment, not a heading (CommonMark allows 0-3 spaces)
+    assert categorise("    ## Draw the plot", "    ## 画图", p)[0] == "localise-code-label"
+    assert categorise("\t## helper", "\t## 辅助函数", p)[0] == "localise-code-label"
+    assert categorise("   ## Overview", "   ## 概述", p)[0] != "localise-code-label"
+    # an indexed call is not a link: its brackets still mark code
+    assert categorise("results[k](t)", "results[k](t)  # 计算", p)[0] == "localise-code-label"
+    assert categorise("See ![plot](fig.png) below.", "见下图![图](fig.png)。", p)[0] != "localise-code-label"
     assert categorise("label = 'x[0] wealth'", "label = 'x[0] 财富'", p)[0] == "localise-code-label"
     assert categorise("ax.set_title('[a](b)')", "ax.set_title('[甲](b)')", p)[0] == "localise-code-label"
 
