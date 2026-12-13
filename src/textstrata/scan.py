@@ -31,6 +31,7 @@ from .git import (
     head_sha,
     log_range,
     ls_files,
+    reachable_commit_ids,
     show,
 )
 from .pairs import CATEGORY_MAP, categorise, changed_chars, line_pairs, mine_substitutions, parse_hunks
@@ -125,14 +126,13 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
     """
     forced = cfg.baseline.overrides.get(f)
     if forced:
-        t_sha, t_date = None, None
-        for c in hist:
-            if c.sha.startswith(forced):
-                t_sha, t_date = c.sha, c.date
-        if t_sha is None:
-            print(f"  {f}: baseline override {forced} matches no commit in its history; "
-                  "treated as untranslated", file=log)
-        return t_sha, t_date
+        matches = [c for c in hist if c.sha.startswith(forced)]
+        if len(matches) == 1:
+            return matches[0].sha, matches[0].date
+        problem = "more than one commit" if matches else "no commit"
+        print(f"  {f}: baseline override {forced} matches {problem} in its history; "
+              "treated as untranslated", file=log)
+        return None, None
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log)
     for c in hist:  # script-jump
@@ -162,15 +162,33 @@ def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit],
     return c.sha, c.date
 
 
+def _resolve_tier_overrides(overrides: dict[str, str], commits: list[str], log) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    for prefix, tier in overrides.items():
+        matches = [sha for sha in commits if sha.startswith(prefix)]
+        if len(matches) == 1:
+            # Preserve the first listed override if two unique prefixes name the same commit.
+            resolved.setdefault(matches[0], tier)
+        else:
+            problem = "more than one commit" if matches else "no commit"
+            print(f"  per-commit override {prefix} matches {problem} reachable from HEAD; ignored", file=log)
+    return resolved
+
+
 def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     repo = cfg.repo
     prose = Prose(cfg.prose)
     roster = Roster.load(cfg.resolve(cfg.people.roster))
-    ctx = TierContext(cfg, roster, load_overrides(cfg))
+    overrides = load_overrides(cfg)
+    commits = reachable_commit_ids(repo) if overrides else []
+    ctx = TierContext(cfg, roster, _resolve_tier_overrides(overrides, commits, log))
     out_dir.mkdir(parents=True, exist_ok=True)
     head = head_sha(repo)
     files = ls_files(repo, cfg.files)
     print(f"{cfg.name}: {len(files)} documents at {head[:7]}", file=log)
+    for f, prefix in cfg.baseline.overrides.items():
+        if f not in files:
+            print(f"  {f}: baseline override {prefix} matches no commit; document not in the scan", file=log)
 
     commit_rows: list[dict] = []
     docs: dict[str, DocResult] = {}

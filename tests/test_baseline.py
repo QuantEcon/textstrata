@@ -10,11 +10,14 @@ import os
 import subprocess
 import sys
 from datetime import datetime
+from io import StringIO
 
 import pytest
 
+from textstrata import git as git_module
+from textstrata.cli import main
 from textstrata.config import Config, ProseConfig
-from textstrata.git import file_history
+from textstrata.git import Commit, file_history
 from textstrata.prose import Prose
 from textstrata.scan import engine_version_at, scan, state_timeline, translation_moment
 
@@ -175,3 +178,84 @@ def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     assert ("code-or-markup", "y = 2") in got
     assert all(p["taxonomy"] == "formatting" for p in mine if p["category"] == "code-or-markup")
     assert not any(p["category"] == "deletion" for p in mine)
+
+
+@pytest.mark.parametrize(("baseline", "overrides", "message"), [
+    ("", "0123456: human-editor", "quote"),
+    ("baseline: {overrides: {lectures/a.md: 1234567}}", None, "quote"),
+    ("", "abcdef: human-editor", "at least seven"),
+    ("baseline: {overrides: {lectures/a.md: abcdef}}", None, "at least seven"),
+])
+def test_invalid_sha_override_is_a_cli_config_error(engine_repo, tmp_path, capsys, baseline, overrides, message):
+    repo, _ = engine_repo
+    config = tmp_path / "config.yml"
+    extra = ""
+    if overrides:
+        (tmp_path / "overrides.yml").write_text(overrides, encoding="utf-8")
+        extra = "overrides: overrides.yml"
+    config.write_text(f"name: test\nrepo: {repo.as_posix()}\n{baseline}\n{extra}\n", encoding="utf-8")
+
+    assert main(["scan", str(config), "-o", str(tmp_path / "out")]) == 2
+    error = capsys.readouterr().err
+    assert "config error:" in error
+    assert message in error
+    assert not (tmp_path / "out").exists()
+
+
+def test_scan_logs_misses_and_applies_a_valid_quoted_override(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    cfg = make_cfg(repo, {"lectures/missing.md": "0000000", "lectures/a.md": "1111111"})
+    cfg.overrides_file = "overrides.yml"
+    (repo / cfg.overrides_file).write_text(
+        f"'0000000': seed\n'{shas['b_doc']}': human-editor\n'{shas['c_doc']}': human-translator\n",
+        encoding="utf-8",
+    )
+    log = StringIO()
+    out = tmp_path / "out"
+    scan(cfg, out, log)
+
+    assert "per-commit override 0000000 matches no commit" in log.getvalue()
+    assert "lectures/missing.md: baseline override 0000000 matches no commit" in log.getvalue()
+    assert "lectures/a.md: baseline override 1111111 matches no commit" in log.getvalue()
+    rows = [json.loads(line) for line in (out / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(row["sha"] == shas["c_doc"] and row["tier"] == "human-translator" for row in rows)
+
+
+def test_ambiguous_baseline_override_is_reported_not_applied(engine_repo):
+    repo, _ = engine_repo
+    cfg = make_cfg(repo, {"lectures/a.md": "1234567"})
+    history = [
+        Commit("1234567" + tail * 33, "Test", "test@example.org", "2026-01-01T01:00:00Z", "Fixture")
+        for tail in ["a", "b"]
+    ]
+    log = StringIO()
+
+    assert translation_moment(cfg, repo, Prose(cfg.prose), "lectures/a.md", history, log) == (None, None)
+    assert "lectures/a.md: baseline override 1234567 matches more than one commit" in log.getvalue()
+
+
+def test_ambiguous_per_commit_override_is_reported_not_applied(engine_repo, tmp_path, monkeypatch):
+    repo, shas = engine_repo
+    cfg = make_cfg(repo)
+    cfg.overrides_file = "overrides.yml"
+    sha = shas["edit"]
+    prefix = sha[:7]
+    (repo / cfg.overrides_file).write_text(f"'{prefix}': human-editor\n", encoding="utf-8")
+    real_run = git_module.run
+
+    def with_collision(repo, *args):
+        output = real_run(repo, *args)
+        if args == ("rev-list", "HEAD"):
+            # Simulate a second reachable commit with the same seven hex digits.
+            tail = "a" if sha[7] != "a" else "b"
+            return output + prefix + tail * 33 + "\n"
+        return output
+
+    monkeypatch.setattr(git_module, "run", with_collision)
+    log = StringIO()
+    out = tmp_path / "out"
+    scan(cfg, out, log)
+
+    assert f"per-commit override {prefix} matches more than one commit" in log.getvalue()
+    rows = [json.loads(line) for line in (out / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(row["sha"] == sha and row["tier"] == "ai-assisted" for row in rows)

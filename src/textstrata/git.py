@@ -47,6 +47,11 @@ def head_sha(repo: Path) -> str:
     return run(repo, "rev-parse", "HEAD").strip()
 
 
+def reachable_commit_ids(repo: Path) -> list[str]:
+    """Full IDs of the commits reachable from the revision being scanned."""
+    return run(repo, "rev-list", "HEAD").splitlines()
+
+
 def ls_files(repo: Path, glob: str) -> list[str]:
     return [p for p in run(repo, "ls-files", "--", glob).split("\n") if p]
 

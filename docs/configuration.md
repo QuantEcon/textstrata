@@ -55,8 +55,12 @@ Resolution is by e-mail, then by the handle embedded in a GitHub noreply address
 
 ```yaml
 overrides:
-  8b97f8a: {tier: seed, note: "English seed commit that predates translation"}
-  18d9991: human-translator   # shorthand
+  "8b97f8a": {tier: seed, note: "English seed commit that predates translation"}
+  "18d9991": human-translator   # shorthand
 ```
 
 Overrides apply after the machine and baseline rules (which they cannot reclassify) and before the author rules. Keep them few and annotated: every entry is a claim that the rules got a commit wrong.
+
+Both kinds of SHA prefix (per-commit keys and `baseline.overrides` values) must have at least seven hexadecimal digits. Quote all-digit prefixes, such as `"0123456"`, so YAML does not interpret them as numbers.
+
+A scan reports prefixes that match no commit or more than one. Per-commit overrides match commits reachable from the scanned HEAD; missing or ambiguous entries are ignored. Baseline overrides match the named document's followed history; an invalid match leaves the document untranslated. A baseline override for a document outside the scan is also reported.

@@ -39,6 +39,14 @@ class ConfigError(ValueError):
     pass
 
 
+def _sha_prefix(value: object, location: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{location}: SHA prefix {value!r} is not a string; quote it in YAML")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
+        raise ConfigError(f"{location}: SHA prefix {value!r} must contain at least seven hex digits (at most 64)")
+    return value.lower()
+
+
 @dataclass
 class ProseConfig:
     strategy: str = "script"            # script | source-diff (planned)
@@ -155,6 +163,11 @@ def load_config(path: str | Path) -> Config:
     baseline = _sub(BaselineConfig, raw.get("baseline"), "baseline")
     if baseline.strategy not in ("script-jump", "state-file"):
         raise ConfigError(f"baseline.strategy must be script-jump or state-file, got {baseline.strategy!r}")
+    if not isinstance(baseline.overrides, dict):
+        raise ConfigError("baseline.overrides: expected a mapping of document paths to SHA prefixes")
+    baseline.overrides = {
+        doc: _sha_prefix(prefix, f"baseline.overrides.{doc}") for doc, prefix in baseline.overrides.items()
+    }
     machine = _sub(MachineConfig, raw.get("machine"), "machine")
     if baseline.strategy == "state-file" and not machine.state_dir:
         raise ConfigError("baseline.strategy state-file requires machine.state_dir")
@@ -188,11 +201,14 @@ def load_overrides(cfg: Config) -> dict[str, str]:
     if p is None:
         return {}
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    entries = raw.get("overrides", raw) if isinstance(raw, dict) else {}
+    entries = raw.get("overrides", raw) if isinstance(raw, dict) else raw
+    if not isinstance(entries, dict):
+        raise ConfigError(f"{p}: expected a mapping of SHA prefixes to tiers")
     out: dict[str, str] = {}
     for sha, val in entries.items():
-        tier = val["tier"] if isinstance(val, dict) else val
+        prefix = _sha_prefix(sha, f"{p}: per-commit override")
+        tier = val.get("tier") if isinstance(val, dict) else val
         if tier not in TIERS:
             raise ConfigError(f"override {sha}: unknown tier {tier!r}")
-        out[str(sha)] = tier
+        out[prefix] = tier
     return out
