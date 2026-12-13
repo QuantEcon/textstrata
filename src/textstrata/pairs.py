@@ -19,9 +19,6 @@ HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 CODEISH = re.compile(r"^\s*(import |from |def |class |plt\.|ax\.|fig|np\.|pd\.|@|#|`{3}|\}\}|\{\{)|[=\[\]]")
 PUNCT_ONLY = re.compile(r"[\d\s.,，。%$()（）:：;；*#\-—>]*")
 
-CATEGORIES = ("terminology", "fluency", "retranslation", "addition", "deletion",
-              "punctuation-width", "code-or-markup", "localise-code-label")
-
 # mechanical bucket -> flywheel taxonomy
 CATEGORY_MAP = {
     "terminology": "terminology",

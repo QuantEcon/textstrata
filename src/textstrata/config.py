@@ -97,7 +97,6 @@ class ReviewStateConfig:
 @dataclass
 class SourceConfig:
     repo: str | None = None
-    files: str | None = None            # defaults to target `files`
 
 
 @dataclass
