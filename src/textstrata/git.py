@@ -30,6 +30,7 @@ PINNED: tuple[str, ...] = (
     f"core.attributesFile={os.devnull}",  # no per-user attributes (diff drivers, -diff)
     "core.fsmonitor=false",           # never run a configured hook command
     "core.useReplaceRefs=true",
+    "core.bigFileThreshold=512m",     # smaller makes numstat treat documents as binary
     "color.ui=never",
     "diff.algorithm=myers",           # also read by blame in newer git
     "diff.indentHeuristic=true",      # read by diff and blame
@@ -40,6 +41,7 @@ PINNED: tuple[str, ...] = (
     "diff.noprefix=false",
     "diff.mnemonicPrefix=false",
     "diff.relative=false",
+    "log.follow=false",               # true makes a one-path `git log <range>` follow renames
     "log.showRoot=true",              # false drops the root commit's numstat
     "log.showSignature=false",        # true interleaves gpg output with the format
     "i18n.logOutputEncoding=UTF-8",
@@ -117,6 +119,14 @@ def run(repo: Path, *args: str) -> str:
     return r.stdout.decode("utf-8", errors="replace")
 
 
+def iso_date(d: str) -> str:
+    """Normalise a git `%aI` date: newer git writes a UTC offset as `Z`, older as `+00:00`.
+
+    Artefacts use `+00:00` throughout, so the output does not depend on git's version.
+    """
+    return d[:-1] + "+00:00" if d.endswith("Z") else d
+
+
 @dataclass
 class Commit:
     sha: str
@@ -152,6 +162,7 @@ def file_history(repo: Path, path: str) -> list[Commit]:
     for line in out.splitlines():
         if line.startswith(REC):
             sha, an, ae, date, subject = line[1:].split(SEP, 4)
+            date = iso_date(date)
             cur = Commit(sha=sha, author=an, email=ae, date=date, subject=subject, path=path)
             commits.append(cur)
         elif line.strip() and cur is not None:
@@ -186,7 +197,7 @@ def show(repo: Path, sha: str, path: str) -> str:
 def _meta_cached(repo: str, sha: str) -> tuple[str, str, str, str, str]:
     out = run(Path(repo), "show", "-s", *LOG_OPTS, f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%b", sha)
     an, ae, date, subject, body = out.split(SEP, 4)
-    return an, ae, date, subject, body
+    return an, ae, iso_date(date), subject, body
 
 
 TRAILER = re.compile(r"^([A-Za-z][A-Za-z-]*):\s*(.+?)\s*$", re.MULTILINE)
@@ -242,5 +253,6 @@ def diff_u0(repo: Path, sha: str, path: str) -> str:
 
 
 def log_range(repo: Path, rng: str, path: str) -> list[tuple[str, str, str]]:
-    out = run(repo, "log", *LOG_OPTS, f"--format=%H{SEP}%aI{SEP}%s", rng, "--", path)
-    return [tuple(ln.split(SEP, 2)) for ln in out.splitlines() if ln.strip()]  # type: ignore[misc]
+    out = run(repo, "log", "--no-follow", *LOG_OPTS, f"--format=%H{SEP}%aI{SEP}%s", rng, "--", path)
+    rows = [ln.split(SEP, 2) for ln in out.splitlines() if ln.strip()]
+    return [(h, iso_date(d), s) for h, d, s in rows]

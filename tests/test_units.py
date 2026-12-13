@@ -1,7 +1,7 @@
 import pytest
 
 from textstrata.config import Config, ConfigError, ProseConfig, load_config
-from textstrata.git import Commit, parse_trailers
+from textstrata.git import Commit, iso_date, parse_trailers
 from textstrata.pairs import categorise, changed_chars, line_pairs, parse_hunks
 from textstrata.prose import Prose
 from textstrata.roster import Person, Roster
@@ -116,3 +116,12 @@ def test_baseline_strategy_validated(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline: {{strategy: state-file}}\n"
                  "machine: {state_dir: .translate/state}\n", encoding="utf-8")
     assert load_config(p).baseline.strategy == "state-file"
+
+
+def test_iso_date_normalises_utc():
+    from datetime import datetime
+    # newer git writes `Z`, older `+00:00`: artefacts always carry `+00:00`
+    assert iso_date("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-01-01T00:00:00+00:00") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-08-04T19:51:17+10:00") == "2026-08-04T19:51:17+10:00"
+    assert datetime.fromisoformat(iso_date("2026-01-01T00:00:00Z")) == datetime.fromisoformat("2026-01-01T00:00:00+00:00")

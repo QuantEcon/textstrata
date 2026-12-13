@@ -1,4 +1,5 @@
 """Scan artefacts do not depend on git configuration (user, system or repository-local)."""
+import json
 import os
 import subprocess
 
@@ -56,7 +57,21 @@ HOSTILE = {
     "log.showRoot": "false", "log.showSignature": "true", "log.decorate": "full",
     "i18n.logOutputEncoding": "ISO-8859-1", "blame.markUnblamableLines": "true",
     "blame.markIgnoredLines": "true", "core.attributesFile": "/nonexistent",
+    "core.bigFileThreshold": "1", "log.follow": "true",
 }
+
+
+def build_source(src):
+    """A source repository whose document was edited under its old name, then renamed."""
+    (src / "lectures").mkdir(parents=True)
+    git(src, "init", "-q")
+    (src / "lectures" / "x.md").write_text("one\n", encoding="utf-8")
+    first = commit(src, "Source A", "2026-01-01T00:00:00Z")
+    (src / "lectures" / "x.md").write_text("one\ntwo\n", encoding="utf-8")
+    commit(src, "Source edit under the old name", "2026-01-02T00:00:00Z")
+    git(src, "mv", "lectures/x.md", "lectures/b.md")
+    commit(src, "Source rename", "2026-01-03T00:00:00Z")
+    return first
 
 
 def artefacts(out):
@@ -68,14 +83,23 @@ def artefacts(out):
 def test_scan_ignores_git_configuration(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     edit = build(repo)
+    src = tmp_path / "src"
+    first = build_source(src)
+    (repo / ".translate" / "state").mkdir(parents=True)
+    (repo / ".translate" / "state" / "b.md.yml").write_text(f"source-sha: {first}\n", encoding="utf-8")
+    commit(repo, "State file", "2026-03-03T00:00:00Z")
     cfg = Config(name="t", repo=repo, base_dir=repo)
+    cfg.source.repo = str(src)
+    cfg.machine.state_dir = ".translate/state"
     with open(os.devnull, "w") as devnull:
         scan(cfg, tmp_path / "clean", log=devnull)
         clean = artefacts(tmp_path / "clean")
         # repository-local configuration and attributes
         for k, v in HOSTILE.items():
             git(repo, "config", k, v)
-        (repo / ".git" / "info" / "attributes").write_text("*.md diff=hostile\n", encoding="utf-8")
+            git(src, "config", k, v)
+        # the hostile driver on one document; the other is left to core.bigFileThreshold
+        (repo / ".git" / "info" / "attributes").write_text("b.md diff=hostile\n", encoding="utf-8")
         (repo / ".git-blame-ignore-revs").write_text(edit + "\n", encoding="utf-8")
         git(repo, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
         # and user configuration, a configured global file and injected parameters
@@ -89,8 +113,15 @@ def test_scan_ignores_git_configuration(tmp_path, monkeypatch):
         scan(cfg, tmp_path / "hostile", log=devnull)
     hostile = artefacts(tmp_path / "hostile")
     assert hostile == clean
-    # and the clean scan saw what the fixture holds: both documents, the edit's pairs
-    docs = clean["documents.json"].decode("utf-8")
-    assert "lectures/讲座.md" in docs and "lectures/b.md" in docs
+    # and the clean scan saw what the fixture holds, so a pin that silently breaks both
+    # scans alike still fails: the non-ASCII document found, translated, with its history
+    docs = json.loads(clean["documents.json"])
+    assert sorted(docs) == ["lectures/b.md", "lectures/讲座.md"]
+    assert docs["lectures/讲座.md"]["translated"] and docs["lectures/讲座.md"]["n_commits"] == 2
+    assert docs["lectures/b.md"]["translated"] and docs["lectures/b.md"]["n_commits"] == 4
     assert edit[:8].encode() in clean["pairs.jsonl"]
+    rows = [json.loads(ln) for ln in clean["commits.jsonl"].splitlines()]
+    assert {(r["sha"], r["adds"], r["dels"]) for r in rows if r["sha"] == edit} == {(edit, 3, 3)}
+    # the source log is not followed across the rename: only the rename is pending
+    assert docs["lectures/b.md"]["source"]["pending_subjects"] == ["Source rename"]
 
