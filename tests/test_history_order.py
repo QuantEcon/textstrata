@@ -7,6 +7,7 @@ it must still count as after the translation moment.
 import json
 import os
 import subprocess
+from datetime import datetime
 
 import pytest
 
@@ -99,8 +100,9 @@ def test_syncs_since_touch_by_history_position(tz_repo, tmp_path):
         scan(cfg, tmp_path / "out", log=devnull)
     d = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))["lectures/a.md"]
     # first and last touch by history position, whatever the strings say
-    assert d["last_human_touch"] == "2025-03-16T23:30:00-04:00"
-    assert d["first_human_touch"] == "2025-03-17T03:00:00+00:00"
+    # git renders a UTC offset as either Z or +00:00 depending on version: compare instants
+    assert datetime.fromisoformat(d["last_human_touch"]) == datetime.fromisoformat("2025-03-16T23:30:00-04:00")
+    assert datetime.fromisoformat(d["first_human_touch"]) == datetime.fromisoformat("2025-03-17T03:00:00+00:00")
     # the sync came after it in history, so it counts
     assert d["syncs_since_last_human_touch"] == 1
     assert d["review_state"] == "audit-stale"
