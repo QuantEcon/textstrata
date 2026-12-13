@@ -52,8 +52,12 @@ def ls_files(repo: Path, glob: str) -> list[str]:
 
 
 def file_history(repo: Path, path: str) -> list[Commit]:
-    """Oldest-first commits touching `path`, following renames, with per-file numstat."""
-    out = run(repo, "log", "--follow", f"--format={REC}%H{SEP}%an{SEP}%ae{SEP}%aI{SEP}%s",
+    """Oldest-first commits touching `path`, following renames, with per-file numstat.
+
+    `--topo-order` lists no parent after its child, whatever the committer clocks say,
+    so position in this list is ancestry order.
+    """
+    out = run(repo, "log", "--follow", "--topo-order", f"--format={REC}%H{SEP}%an{SEP}%ae{SEP}%aI{SEP}%s",
               "--numstat", "--", path)
     commits: list[Commit] = []
     cur: Commit | None = None

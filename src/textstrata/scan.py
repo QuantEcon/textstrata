@@ -250,7 +250,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         # commits after the translation moment, by position in the followed history:
         # author dates carry the author's UTC offset, so comparing them as strings
         # misorders commits made in different time zones
-        t_idx = next(i for i, c in enumerate(hist) if c.sha == d.translation_sha)
+        t_idx = next((i for i, c in enumerate(hist) if c.sha == d.translation_sha), None)
+        if t_idx is None:   # every translation_moment path picks from hist; guard the invariant
+            raise RuntimeError(f"{f}: translation commit {d.translation_sha} not in its followed history")
         post = hist[t_idx + 1:]
         d.commits_by_tier = dict(Counter(tier_of[(f, c.sha)] for c in post))
         # per-commit diffs: prose churn, pairs, overwrites
@@ -346,9 +348,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                   and (rows_by_key[(f, c.sha)]["prose_adds"] + rows_by_key[(f, c.sha)]["prose_dels"])
                   >= cfg.review_state.min_prose_lines]
         if humans:
-            d.first_human_touch = min((c.date for c in humans), key=datetime.fromisoformat)
-            d.last_human_touch = max((c.date for c in humans), key=datetime.fromisoformat)
-            d.days_to_first_human_touch = _days(d.translation_date, d.first_human_touch)  # type: ignore[arg-type]
+            # first and last by history position (`humans` keeps `post`'s order), like `post` itself;
+            # an author date skewed before the translation floors the day count at 0
+            d.first_human_touch = humans[0].date
+            d.last_human_touch = humans[-1].date
+            d.days_to_first_human_touch = max(0, _days(d.translation_date, d.first_human_touch))  # type: ignore[arg-type]
             ids = set()
             for c in humans:
                 person = roster.resolve_email(c.email)
