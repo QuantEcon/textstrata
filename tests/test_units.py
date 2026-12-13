@@ -149,3 +149,19 @@ def test_disclosure_lists_validated(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\ndisclosure: {{coauthors: noreply}}\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="list of strings"):
         load_config(p)
+
+
+def test_trailer_address():
+    from textstrata.roster import trailer_address
+    assert trailer_address("Claude <noreply@anthropic.com>") == ("email", "noreply@anthropic.com")
+    # the address is found wherever it sits, the display name is never returned
+    assert trailer_address("Claude Code Bot <noreply@anthropic.com> (via web)") == ("email", "noreply@anthropic.com")
+    assert trailer_address("@HumphreyYang") == ("handle", "HumphreyYang")
+    assert trailer_address("Claude Code Bot") == ("none", "")
+    ctx_cfg = Config(name="t", repo=None, base_dir=None)  # type: ignore[arg-type]
+    ctx_cfg.disclosure.coauthors = [r"noreply@anthropic\.com", "Claude"]
+    ctx = TierContext(ctx_cfg, Roster())
+    assert ctx.is_ai_coauthor("Claude Code Bot <noreply@anthropic.com> (via web)")
+    # an unanchored pattern is still never matched against a display name
+    assert not ctx.is_ai_coauthor("Claude Code Bot <someone@example.org>")
+    assert not ctx.is_ai_coauthor("Claude Code Bot")

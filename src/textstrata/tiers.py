@@ -44,6 +44,8 @@ class TierContext:
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
         self._coauthors = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.coauthors]
         self._negatives = {v.strip().lower() for v in self.cfg.disclosure.negatives}
+        # trailers the rules read, declared to git so mixed final paragraphs still parse
+        self.trailer_keys = tuple(dict.fromkeys([*self.cfg.disclosure.trailers, "Co-authored-by"]))
         self._roles = dict(self.cfg.people.roles)
 
     # --- rule 1 -----------------------------------------------------------------
@@ -69,7 +71,7 @@ class TierContext:
     def is_ai_coauthor(self, value: str) -> bool:
         """A `Co-authored-by:` value whose e-mail (or bare handle) matches disclosure.coauthors."""
         _kind, addr = trailer_address(value)
-        return any(p.search(addr) for p in self._coauthors)
+        return bool(addr) and any(p.search(addr) for p in self._coauthors)
 
     def discloses_ai(self, c: Commit) -> bool:
         # a disclosure trailer counts unless its value is a declared negative ("none")
@@ -121,6 +123,6 @@ class TierContext:
     def classify_sha(self, repo: Path, sha: str, translation_sha: str | None,
                      translation_date: str | None) -> str:
         """Classify a commit that is not in the document's followed history (e.g. a merge)."""
-        c = commit_meta(repo, sha)
+        c = commit_meta(repo, sha, self.trailer_keys)
         before = bool(translation_date and c.date < translation_date)
         return self.classify(c, translation_sha, before)

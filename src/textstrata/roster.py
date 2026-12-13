@@ -8,6 +8,7 @@ read as-is.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,15 +65,24 @@ class Roster:
         kind, addr = trailer_address(value)
         if kind == "email":
             return self.resolve_email(addr)
-        return self.by_handle.get(addr.lower())
+        return self.by_handle.get(addr.lower()) if kind == "handle" else None
+
+
+_ANGLE = re.compile(r"<([^<>]*)>")
 
 
 def trailer_address(value: str) -> tuple[str, str]:
-    """The identity part of a `Name <email>` or bare-handle trailer value: (kind, address).
+    """The identity part of a trailer value: ("email", addr), ("handle", h) or ("none", "").
 
-    The display name is never returned: identity is by e-mail and handle only.
+    The address is the last `<...>` anywhere in the value (`Name <addr> (via web)`
+    included); without one, a single word is a handle. The display name is never
+    returned: identity is by e-mail and handle only.
     """
     v = value.strip()
-    if "<" in v and v.endswith(">"):
-        return "email", v[v.rindex("<") + 1:-1].strip()
-    return "handle", v.lstrip("@")
+    found = _ANGLE.findall(v)
+    if found:
+        return "email", found[-1].strip()
+    h = v.lstrip("@")
+    if h and not any(ch.isspace() for ch in h):
+        return "handle", h
+    return "none", ""

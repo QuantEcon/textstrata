@@ -204,3 +204,42 @@ def test_trailers_from_git_and_coauthor_credit(tmp_path):
     assert {r["sha"]: r["tier"] for r in rows}[sha] == "human-translator"
     docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
     assert docs["lectures/a.md"]["human_ids"] == ["tr"]
+
+
+def test_mixed_final_paragraph_trailers(tmp_path):
+    """A final paragraph mixing a read trailer with free text still yields the trailer."""
+    from textstrata.git import commit_meta
+    from textstrata.roster import Person, Roster
+    from textstrata.tiers import TierContext
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    cfg = Config(name="t", repo=repo, base_dir=repo)
+    cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    cfg.disclosure.coauthors = [r"^noreply@anthropic\.com$"]
+    roster = Roster()
+    r = Person(id="r", role="editor", emails=["r@uni.edu"])
+    roster.people, roster.by_email, roster.by_handle = [r], {"r@uni.edu": r}, {"r": r}
+    ctx = TierContext(cfg, roster)
+
+    def tier(msg, author):
+        (repo / "f.txt").write_text(msg, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", f"--author={author}", "-m", msg, date="2026-01-01T00:00:00Z")
+        c = commit_meta(repo, git(repo, "rev-parse", "HEAD"), ctx.trailer_keys)
+        return ctx.classify(c, None, False), c
+
+    roster_author, other = "R <r@uni.edu>", "M <m@example.org>"
+    # disclosure followed by free text: still disclosed
+    t, c = tier("Edit\n\nAssisted-by: Claude Code\nReviewed with Jane in the meeting.\n", roster_author)
+    assert t == "ai-assisted" and c.trailers == {"assisted-by": ["Claude Code"]}
+    # AI co-author followed by a "See URL" line: still an AI co-author
+    t, _ = tier("Edit\n\nCo-authored-by: Claude <noreply@anthropic.com>\nSee https://github.com/x/y/pull/3\n",
+                roster_author)
+    assert t == "ai-assisted"
+    # non-roster author with a roster co-author and free text: the co-author is credited
+    t, _ = tier("Edit\n\nCo-authored-by: R <r@uni.edu>\nSuggestions from the review meeting.\n", other)
+    assert t == "human-editor"
+    # a co-author line in a middle paragraph (a squash body) is not a trailer
+    t, c = tier("Squash\n\n* fix terms\n\nCo-authored-by: R <r@uni.edu>\n\n* tidy\n", other)
+    assert c.trailers == {} and t == "ai-assisted"

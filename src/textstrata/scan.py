@@ -188,7 +188,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if c.sha == t_sha:
                 before = False
             # trailers are needed for rules 3 and 5 (cached per commit)
-            c.trailers = commit_meta(repo, c.sha).trailers
+            c.trailers = commit_meta(repo, c.sha, ctx.trailer_keys).trailers
             tier = ctx.classify(c, t_sha, before and c.sha != t_sha)
             tier_of[(f, c.sha)] = tier
             row = {"document": f, "sha": c.sha, "author": c.author, "email": c.email,
