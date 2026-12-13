@@ -1,5 +1,6 @@
 """run.json records its inputs and the corpus roll-ups (synthetic repository)."""
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -109,7 +110,8 @@ def test_corpus_rollups(project):
     assert run["machine_delivered_prose_lines"] == 3 * 3 + 3
     assert run["human_touched_documents"] == 2
     assert run["human_review_coverage_pct"] == 66.7
-    assert run["median_days_to_first_human_touch"] == 20   # median of 10 and 30
+    assert run["median_days_to_first_human_touch"] == 20.0   # median of 10 and 30
+    assert isinstance(run["median_days_to_first_human_touch"], float)
 
 
 def test_rollups_deterministic_and_no_person_fields(project):
@@ -132,3 +134,27 @@ def test_without_optional_inputs(project):
     assert run["human_touched_documents"] == 0
     assert run["human_review_coverage_pct"] == 0.0
     assert run["median_days_to_first_human_touch"] is None
+
+
+def test_median_is_float_for_odd_counts(project):
+    root, _ = project
+    # an override takes b.md's edit out of the roster tiers: one touched document
+    edit_b = git(root / "repo", "log", "--format=%H", "--grep", "Edit b")
+    write(root, "overrides.yml", f"overrides: {{{edit_b}: ai-assisted}}\n")
+    run = run_scan(root, root / "out")
+    assert run["human_touched_documents"] == 1
+    assert run["median_days_to_first_human_touch"] == 10.0
+    assert isinstance(run["median_days_to_first_human_touch"], float)
+
+
+@pytest.mark.parametrize("source", ["does-not-exist", "notgit"])
+def test_missing_or_broken_source_checkout(project, source):
+    root, _ = project
+    (root / "notgit").mkdir()
+    write(root, "cfg.yml", f"name: t\nrepo: repo\nsource: {{repo: {source}}}\n"
+                           "machine: {sync: ['\\[translation-sync\\]']}\n")
+    log = io.StringIO()
+    run = scan(load_config(root / "cfg.yml"), root / "out", log=log)
+    assert run["source_head"] is None
+    assert f"source repo {root / source}" in log.getvalue()
+    assert "source_head is null" in log.getvalue()

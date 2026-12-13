@@ -74,8 +74,9 @@ It also carries the corpus roll-ups of the per-document flow metrics, over trans
 `prose_churn_by_tier` and `prose_char_churn_by_tier` (F1's numerators, summed), `machine_delivered_prose_lines`
 (F1's denominator: prose lines in each document's initial translation plus prose lines added by `ai-sync`
 commits after it — a line a sync rewrites counts as delivered again), `human_touched_documents` and
-`human_review_coverage_pct` (F6), and `median_days_to_first_human_touch` (F5, over touched documents;
-`null` when none is). No per-person field is rolled up.
+`human_review_coverage_pct` (F6), and `median_days_to_first_human_touch` (F5, over touched documents,
+always a float; `null` when none is). A `source.repo` that is missing or not a git checkout gives a `null`
+`source_head` and a line in the scan log, not a failed scan. No per-person field is rolled up.
 
 ## The PR-API channel
 

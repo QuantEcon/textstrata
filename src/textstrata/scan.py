@@ -431,10 +431,13 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     src_repo = cfg.resolve(cfg.source.repo)
     source_head = None
     if src_repo is not None:
-        try:
-            source_head = head_sha(src_repo)
-        except GitError as e:
-            print(f"source repo {src_repo}: {e}", file=log)
+        if not src_repo.is_dir():   # git cannot even start there; freshness was skipped too
+            print(f"source repo {src_repo}: not a directory; source_head is null", file=log)
+        else:
+            try:
+                source_head = head_sha(src_repo)
+            except GitError as e:
+                print(f"source repo {src_repo}: {e}; source_head is null", file=log)
     run = {
         "textstrata": __version__,
         "config": cfg.name,
@@ -466,7 +469,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         "machine_delivered_prose_lines": delivered_lines,
         "human_touched_documents": touched,
         "human_review_coverage_pct": round(100 * touched / len(translated), 1) if translated else None,
-        "median_days_to_first_human_touch": statistics.median(days) if days else None,
+        "median_days_to_first_human_touch": float(statistics.median(days)) if days else None,
     }
     (out_dir / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
     with (out_dir / "commits.jsonl").open("w", encoding="utf-8") as fh:
