@@ -61,7 +61,18 @@ class Roster:
 
     def resolve_trailer(self, value: str) -> Person | None:
         """`Co-authored-by: Name <email>` -> Person via the e-mail, else via a bare handle."""
-        v = value.strip()
-        if "<" in v and v.endswith(">"):
-            return self.resolve_email(v[v.rindex("<") + 1:-1])
-        return self.by_handle.get(v.lstrip("@").lower())
+        kind, addr = trailer_address(value)
+        if kind == "email":
+            return self.resolve_email(addr)
+        return self.by_handle.get(addr.lower())
+
+
+def trailer_address(value: str) -> tuple[str, str]:
+    """The identity part of a `Name <email>` or bare-handle trailer value: (kind, address).
+
+    The display name is never returned: identity is by e-mail and handle only.
+    """
+    v = value.strip()
+    if "<" in v and v.endswith(">"):
+        return "email", v[v.rindex("<") + 1:-1].strip()
+    return "handle", v.lstrip("@")

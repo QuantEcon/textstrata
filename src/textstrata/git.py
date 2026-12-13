@@ -91,26 +91,34 @@ def show(repo: Path, sha: str, path: str) -> str:
 
 
 @lru_cache(maxsize=8192)
-def _meta_cached(repo: str, sha: str) -> tuple[str, str, str, str, str]:
-    out = run(Path(repo), "show", "-s", f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%b", sha)
-    an, ae, date, subject, body = out.split(SEP, 4)
-    return an, ae, date, subject, body
+def _meta_cached(repo: str, sha: str) -> tuple[str, str, str, str, str, str]:
+    # git's own trailer parsing: only the message's final trailer block, continuation
+    # lines unfolded, with `:` as the only separator whatever the configuration says
+    out = run(Path(repo), "-c", "trailer.separators=:", "show", "-s",
+              f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%(trailers:only,unfold){SEP}%b", sha)
+    an, ae, date, subject, trailers, body = out.split(SEP, 5)
+    return an, ae, date, subject, trailers, body
 
 
-TRAILER = re.compile(r"^([A-Za-z][A-Za-z-]*):\s*(.+?)\s*$", re.MULTILINE)
+TRAILER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):\s*(.*?)\s*$", re.MULTILINE)
 
 
 def commit_meta(repo: Path, sha: str) -> Commit:
-    """Author, date, subject, body and parsed trailers for any commit (cached)."""
-    an, ae, date, subject, body = _meta_cached(str(repo), sha)
+    """Author, date, subject, body and trailers (from git's trailer block) for any commit (cached)."""
+    an, ae, date, subject, trailers, body = _meta_cached(str(repo), sha)
     c = Commit(sha=sha, author=an, email=ae, date=date, subject=subject, body=body)
-    c.trailers = parse_trailers(body)
+    c.trailers = parse_trailers(trailers)
     return c
 
 
-def parse_trailers(body: str) -> dict[str, list[str]]:
+def parse_trailers(block: str) -> dict[str, list[str]]:
+    """`{key (lower case): [values]}` from git's `%(trailers:only,unfold)` output.
+
+    The input is the trailer block git has already separated from the body;
+    this only splits its `Key: value` lines.
+    """
     out: dict[str, list[str]] = {}
-    for key, val in TRAILER.findall(body or ""):
+    for key, val in TRAILER.findall(block or ""):
         out.setdefault(key.lower(), []).append(val)
     return out
 

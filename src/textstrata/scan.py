@@ -346,10 +346,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             d.first_human_touch = min(c.date for c in humans)
             d.last_human_touch = max(c.date for c in humans)
             d.days_to_first_human_touch = _days(d.translation_date, d.first_human_touch)  # type: ignore[arg-type]
-            ids = set()
-            for c in humans:
-                person = roster.resolve_email(c.email)
-                ids.add(person.id if person else c.author)
+            # roster ids only (author, else the co-author credited); a commit made human
+            # by an override with no roster identity adds none — never a display name
+            ids = {p.id for p in (ctx.credited_person(c) for c in humans) if p is not None}
             d.human_ids = sorted(ids)
             d.syncs_since_last_human_touch = sum(
                 1 for c in post if tier_of[(f, c.sha)] == "ai-sync" and c.date > d.last_human_touch)

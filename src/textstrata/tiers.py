@@ -5,7 +5,8 @@
     2. the document's translation moment                       -> ai-initial
        (per-commit overrides are applied here: they may not reclassify machine
         or baseline commits)
-    3. disclosed AI assistance: trailer, or an AI-agent author  -> ai-assisted
+    3. disclosed AI assistance: trailer, AI co-author, or an
+       AI-agent author                                          -> ai-assisted
     4. author resolves to roster role `editor`                  -> human-editor
     5. author resolves to roster role `translator`              -> human-translator
        (a roster member named in a Co-authored-by trailer on an otherwise
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from .config import Config
 from .git import Commit, changed_paths, commit_meta
-from .roster import Roster
+from .roster import Person, Roster, trailer_address
 
 HUMAN_TIERS = ("human-editor", "human-translator")
 
@@ -41,6 +42,8 @@ class TierContext:
         self._sync = [re.compile(p, re.IGNORECASE) for p in m.sync]
         self._agents = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.authors]
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
+        self._coauthors = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.coauthors]
+        self._negatives = {v.strip().lower() for v in self.cfg.disclosure.negatives}
         self._roles = dict(self.cfg.people.roles)
 
     # --- rule 1 -----------------------------------------------------------------
@@ -63,17 +66,31 @@ class TierContext:
     def is_agent(self, c: Commit) -> bool:
         return any(p.search(c.author) or p.search(c.email) for p in self._agents)
 
+    def is_ai_coauthor(self, value: str) -> bool:
+        """A `Co-authored-by:` value whose e-mail (or bare handle) matches disclosure.coauthors."""
+        _kind, addr = trailer_address(value)
+        return any(p.search(addr) for p in self._coauthors)
+
     def discloses_ai(self, c: Commit) -> bool:
-        return any(k in self._trailers for k in c.trailers)
+        # a disclosure trailer counts unless its value is a declared negative ("none")
+        for key, vals in c.trailers.items():
+            if key in self._trailers and any(v.strip().lower() not in self._negatives for v in vals):
+                return True
+        return any(self.is_ai_coauthor(v) for v in c.trailers.get("co-authored-by", []))
 
     # --- rules 4–5 --------------------------------------------------------------
-    def role_tier(self, c: Commit) -> str | None:
+    def credited_person(self, c: Commit) -> Person | None:
+        """The roster member a commit is credited to: its author, else a roster co-author."""
         person = self.roster.resolve_email(c.email)
         if person is None:
             for val in c.trailers.get("co-authored-by", []):
                 person = self.roster.resolve_trailer(val)
                 if person is not None:
                     break
+        return person
+
+    def role_tier(self, c: Commit) -> str | None:
+        person = self.credited_person(c)
         if person is None:
             return None
         return self._roles.get(person.role)

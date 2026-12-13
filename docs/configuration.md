@@ -25,8 +25,12 @@ machine:
   state_dir: .translate/state      # optional: per-document state files (freshness, provenance)
   require_state_change: false      # when true, a sync must also touch state_dir to count
 disclosure:
-  trailers: [AI-Assisted]          # commit trailers that mark AI assistance
+  trailers: [AI-Assisted]          # commit trailers that mark AI assistance (read from git's trailer block)
+  negatives: [none]                # trailer values that disclose nothing (case-insensitive; default [none])
   authors: ['copilot-swe-agent']   # AI coding agents: ai-assisted, never ai-sync
+  coauthors: []                    # regexes on the e-mail (or bare handle) of a Co-authored-by line
+                                   # that mark an AI co-author, e.g. ['^noreply@anthropic\.com$'];
+                                   # matched against the address only, never the display name
 people:
   roster: ../team/reviewers.yml    # people file, see below
   roles: {editor: human-editor, translator: human-translator}
@@ -50,6 +54,10 @@ people:                       # `reviewers:` is accepted as an alias
 ```
 
 Resolution is by e-mail, then by the handle embedded in a GitHub noreply address. Anyone not resolved is `ai-assisted` by default; list unresolved authors from `commits.jsonl` and either add them to the roster or leave them — the default-deny is deliberate.
+
+## Disclosure
+
+Trailers are taken from the commit message's trailer block as git itself parses it (`git interpret-trailers` rules: the final paragraph, folded lines joined), so a line such as `Note: see below` in the body is not a trailer. A commit is `ai-assisted` (rule 3, which outranks the roster roles) when it carries one of `disclosure.trailers` with a value other than a `disclosure.negatives` entry (`Assisted-by: none` is the explicit statement that no AI was used), or a `Co-authored-by:` line whose address matches one of `disclosure.coauthors`. The pattern is searched, case-insensitively, in the part between `<` and `>` (or in the whole value when it is a bare handle); the display name is never consulted. `coauthors` is empty by default; the QuantEcon configurations list Anthropic's and GitHub Copilot's no-reply addresses.
 
 ## Per-commit overrides
 

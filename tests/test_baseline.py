@@ -175,3 +175,32 @@ def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     assert ("code-or-markup", "y = 2") in got
     assert all(p["taxonomy"] == "formatting" for p in mine if p["category"] == "code-or-markup")
     assert not any(p["category"] == "deletion" for p in mine)
+
+
+def test_trailers_from_git_and_coauthor_credit(tmp_path):
+    from textstrata.git import commit_meta
+    repo = tmp_path / "repo"
+    (repo / "lectures").mkdir(parents=True)
+    git(repo, "init", "-q")
+    doc = repo / "lectures" / "a.md"
+    doc.write_text("# 讲座\n\n机器翻译的第一稿。\n", encoding="utf-8")
+    commit(repo, "Translate", "2026-01-01T00:00:00Z")
+    # a body line shaped like a trailer is not a trailer; the final block is
+    doc.write_text("# 讲座\n\n人工修订的第一稿。\n", encoding="utf-8")
+    msg = ("Edit a.md\n\nNote: see below\nAI-Assisted: maybe\n\nmore prose here.\n\n"
+           "Co-authored-by: Tr <tr@example.org>\nAssisted-by: none\n")
+    sha = commit(repo, msg, "2026-02-01T00:00:00Z")
+    t = commit_meta(repo, sha).trailers
+    assert t == {"co-authored-by": ["Tr <tr@example.org>"], "assisted-by": ["none"]}
+    # the scan credits the roster co-author's id in human_ids, not the committer's name
+    roster = tmp_path / "roster.yml"
+    roster.write_text("people:\n  - {id: tr, role: translator, emails: [tr@example.org]}\n", encoding="utf-8")
+    cfg = Config(name="t", repo=repo, base_dir=repo)
+    cfg.people.roster = str(roster)
+    cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    with open(os.devnull, "w") as devnull:
+        scan(cfg, tmp_path / "out", log=devnull)
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").open(encoding="utf-8")]
+    assert {r["sha"]: r["tier"] for r in rows}[sha] == "human-translator"
+    docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
+    assert docs["lectures/a.md"]["human_ids"] == ["tr"]

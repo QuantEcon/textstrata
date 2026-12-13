@@ -116,3 +116,36 @@ def test_baseline_strategy_validated(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline: {{strategy: state-file}}\n"
                  "machine: {state_dir: .translate/state}\n", encoding="utf-8")
     assert load_config(p).baseline.strategy == "state-file"
+
+
+def test_ai_disclosure_precedence(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    ctx.cfg.disclosure.coauthors = [r"^noreply@anthropic\.com$"]
+    ctx = TierContext(ctx.cfg, ctx.roster, {})
+    T = "f" * 40
+    ai = "Claude <noreply@anthropic.com>"
+    # an AI co-author on a roster author's commit: rule 3 outranks rules 4–5
+    assert ctx.classify(c("1" * 40, "Ed", "ed@example.org", trailers={"co-authored-by": [ai]}), T, False) == "ai-assisted"
+    # matched on the address, never the display name
+    assert ctx.classify(c("2" * 40, "Ed", "ed@example.org",
+                          trailers={"co-authored-by": ["noreply@anthropic.com <tr@example.org>"]}), T, False) == "human-editor"
+    # Assisted-by: <tool> discloses; Assisted-by: none (any case) does not
+    assert ctx.classify(c("3" * 40, "Ed", "ed@example.org", trailers={"assisted-by": ["Claude Code"]}), T, False) == "ai-assisted"
+    assert ctx.classify(c("4" * 40, "Ed", "ed@example.org", trailers={"assisted-by": ["None"]}), T, False) == "human-editor"
+    assert ctx.classify(c("5" * 40, "Tr", "tr@example.org", trailers={"assisted-by": ["none"]}), T, False) == "human-translator"
+    # a roster co-author still credits a non-roster commit, and is the credited person
+    k = c("6" * 40, "mmcky", "m@example.org", trailers={"co-authored-by": ["Tr <tr@example.org>"]})
+    assert ctx.classify(k, T, False) == "human-translator"
+    assert ctx.credited_person(k).id == "tr"
+
+
+def test_disclosure_lists_validated(tmp_path):
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\ndisclosure: {{coauthors: ['(unclosed']}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="bad regex"):
+        load_config(p)
+    p.write_text(f"name: t\nrepo: {tmp_path}\ndisclosure: {{coauthors: noreply}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="list of strings"):
+        load_config(p)
