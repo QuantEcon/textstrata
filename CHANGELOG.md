@@ -21,7 +21,7 @@ First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-
   stamped the same way; syncs with no record read `unrecorded`.
 - Unpaired additions and deletions are prose-gated ([#14](https://github.com/QuantEcon/textstrata/issues/14)): an
   unpaired line with no target-script content is categorised `code-or-markup`, not `addition`/`deletion`, so the
-  omission taxonomy counts prose only.
+  omission taxonomy counts prose only. The total pair count is unchanged — only categories shift.
 
 ### PR-API channel
 - New optional `collect-pr` command ([#5](https://github.com/QuantEcon/textstrata/issues/5)), the package's only
@@ -31,7 +31,8 @@ First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-
 
 ### Reference configuration and tests
 - QuantEcon reference configs for lecture-intro.zh-cn, lecture-python.zh-cn and lecture-python-programming.zh-cn.
-- Reviewed tier-override file for lecture-python.zh-cn: the probable whole-file AI passes inside the 2025
+- Reviewed tier-override file for lecture-python.zh-cn (preparation for
+  [#1](https://github.com/QuantEcon/textstrata/issues/1)): the probable whole-file AI passes inside the 2025
   hand-translation campaign, derived by rule and adjudicated from their before/after pairs, so human churn is not
   inflated by regenerated files committed under roster names.
 - Regression test reproducing the study's per-lecture numbers on the pinned lecture-intro.zh-cn checkout.

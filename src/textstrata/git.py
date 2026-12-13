@@ -96,7 +96,7 @@ TRAILER = re.compile(r"^([A-Za-z][A-Za-z-]*):\s*(.+?)\s*$", re.MULTILINE)
 
 
 def commit_meta(repo: Path, sha: str) -> Commit:
-    """Author, date, subject, body and parsed trailers for any commit (cached)."""
+    """Author, date, subject and the trailers parsed from the body, for any commit (cached)."""
     an, ae, date, subject, body = _meta_cached(str(repo), sha)
     c = Commit(sha=sha, author=an, email=ae, date=date, subject=subject)
     c.trailers = parse_trailers(body)
