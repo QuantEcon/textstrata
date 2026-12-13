@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from .prose import Prose
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-CODEISH = re.compile(r"^\s*(import |from |def |class |plt\.|ax\.|fig|np\.|pd\.|@|#|`{3}|\}\}|\{\{)|[=\[\]]")
 # A markdown heading of level 2+ is prose structure, not code. A level-1 `# ` line is
 # indistinguishable from a code comment by the line alone and stays code-like.
 HEADING = re.compile(r"^\s*#{2,6}\s")
@@ -65,18 +64,22 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
     return hunks
 
 
-def is_codeish(line: str) -> bool:
-    """Whether an untranslated line looks like code or markup whose label could be localised."""
+def is_codeish(line: str, prose: Prose) -> bool:
+    """Whether an untranslated line looks like code or markup whose label could be localised.
+
+    The code patterns come from config (`prose.code_patterns`).
+    """
     if HEADING.match(line):
         return False
-    return bool(CODEISH.search(MD_LINK.sub("", line)))
+    stripped = MD_LINK.sub("", line)
+    return any(p.search(stripped) for p in prose.code)
 
 
 def categorise(old: str, new: str, prose: Prose) -> tuple[str, float]:
     o_p, n_p = prose.is_prose(old), prose.is_prose(new)
     sm = difflib.SequenceMatcher(None, old, new)
     sim = sm.ratio()
-    if not o_p and n_p and is_codeish(old):
+    if not o_p and n_p and is_codeish(old, prose):
         return "localise-code-label", sim
     if not o_p and not n_p:
         return "code-or-markup", sim

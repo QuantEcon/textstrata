@@ -23,6 +23,7 @@ class Prose:
     def __post_init__(self) -> None:
         self.pat = self.cfg.pattern()
         self._punct = str.maketrans(self.cfg.punctuation_map) if self.cfg.punctuation_map else None
+        self.code = [re.compile(p) for p in self.cfg.code_patterns]
 
     def ratio(self, text: str) -> float:
         t = _WS.sub("", text)

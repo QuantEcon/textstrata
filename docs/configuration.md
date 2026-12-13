@@ -14,6 +14,7 @@ prose:
   # script_regex: "[...]"          # custom character class instead of `script`
   threshold: 0.05                  # script ratio that marks the translation moment
   # punctuation_map: {",": "，"}   # width normalisation; defaults to a Han map for script: Han
+  # code_patterns: ['^\s*`{3}', '^\s*(\}\}|\{\{)', '[=\[\]]']   # the default, see below
 baseline:
   strategy: script-jump            # script-jump | state-file (state-file needs machine.state_dir:
                                    # the moment is the first revision of the document's state file)
@@ -38,6 +39,18 @@ pr_channel:                        # optional: enables `collect-pr` (network; gh
   # since: 2026-03-01              # skip review comments created before this date
 overrides: overrides/intro-zh-cn.yml   # per-commit tier overrides (reviewed data file)
 ```
+
+## Code-line patterns
+
+`prose.code_patterns` is a list of regular expressions, searched in a line; a pair whose old line has no target script, matches one of them, and whose new line has target script is categorised `localise-code-label` (a code label or comment being translated) rather than a prose edit. Before matching, a markdown heading of level 2 or more is exempt and inline links and images (`[text](url)`) are removed, so headings and linked sentences stay prose edits. The default is markup-neutral — a code fence, a template brace, or any `=`, `[`, `]` — and contains nothing language-specific. Add the patterns of the code your documents carry; the QuantEcon configurations, for Python lectures, use:
+
+```yaml
+prose:
+  code_patterns: ['^\s*(import |from |def |class )', '^\s*(plt\.|ax\.|fig|np\.|pd\.)', '^\s*[@#]',
+                  '^\s*`{3}', '^\s*(\}\}|\{\{)', '[=\[\]]']
+```
+
+Each entry must compile as a regular expression; a bad one is a config error.
 
 ## People roster
 
