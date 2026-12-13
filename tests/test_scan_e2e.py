@@ -1,11 +1,13 @@
 """The main scan path end to end against a synthetic repository — no external checkout.
 
-Three documents seeded in English and machine-translated in one commit, then:
+Four documents seeded in English and machine-translated in one commit, then:
 
-    a.md  left alone                                   -> machine-only
+    a.md  only a code-only roster commit (not a touch)  -> machine-only
     b.md  one roster edit                              -> human-touched
     c.md  one roster edit, then two machine syncs, the
           first overwriting the editor's line          -> audit-stale (stale_after_syncs: 2)
+    d.md  a sync, a roster edit, then one sync: just
+          below the threshold, earlier sync not counted -> human-touched
 
 A synthetic source repository and state files give c.md two pending source
 commits and a.md none. The scan runs through the `scan` command and is read back
@@ -69,21 +71,29 @@ def scanned(tmp_path_factory):
     repo.mkdir()
     git(repo, "init", "-q")
     shas = {}
-    for name in ("a", "b", "c"):
+    for name in ("a", "b", "c", "d"):
         write(repo, f"lectures/{name}.md", f"# Lecture {name}\n\nAn English seed paragraph.\n\nAnother one.\n")
     shas["seed"] = commit(repo, "Seed", "2025-01-10T00:00:00+00:00", who=SEED)
-    for name, label in (("a", "甲"), ("b", "乙"), ("c", "丙")):
+    for name, label in (("a", "甲"), ("b", "乙"), ("c", "丙"), ("d", "丁")):
         write(repo, f"lectures/{name}.md", f"# 讲座{label}\n\n第一段机器译文。\n\n第二段机器译文。\n")
     write(repo, ".translate/state/a.md.yml", f"source-sha: {src_head}\nmodel: m-1\ntool-version: 1.0\n")
     write(repo, ".translate/state/c.md.yml", f"source-sha: {src_base}\nmodel: m-1\ntool-version: 1.0\n")
     shas["translation"] = commit(repo, "Machine translation", "2025-01-20T00:00:00+00:00")
+    write(repo, "lectures/d.md", "# 讲座丁\n\n第一段机器译文。\n\n第二段机器同步。\n")
+    shas["sync_d1"] = commit(repo, "[translation-sync] d", "2025-01-25T00:00:00+00:00")
     write(repo, "lectures/b.md", "# 讲座乙\n\n第一段人工修订的译文。\n\n第二段机器译文。\n")
     write(repo, "lectures/c.md", "# 讲座丙\n\n第一段人工修订的译文。\n\n第二段机器译文。\n")
-    shas["edit"] = commit(repo, "Review b and c", "2025-02-01T00:00:00+00:00", who=ED)
+    write(repo, "lectures/d.md", "# 讲座丁\n\n第一段人工修订的译文。\n\n第二段机器同步。\n")
+    shas["edit"] = commit(repo, "Review b, c and d", "2025-02-01T00:00:00+00:00", who=ED)
+    # a roster commit that changes only code: a technical fix, not a human touch
+    write(repo, "lectures/a.md", "# 讲座甲\n\n第一段机器译文。\n\n第二段机器译文。\n\nx = 1\n")
+    shas["code_fix"] = commit(repo, "Add a code cell to a", "2025-02-10T00:00:00+00:00", who=ED)
     write(repo, "lectures/c.md", "# 讲座丙\n\n第一段机器重新同步。\n\n第二段机器译文。\n")
     shas["sync1"] = commit(repo, "[translation-sync] c", "2025-03-01T00:00:00+00:00")
     write(repo, "lectures/c.md", "# 讲座丙\n\n第一段机器重新同步。\n\n第二段机器再次同步。\n")
     shas["sync2"] = commit(repo, "[translation-sync] c again", "2025-04-01T00:00:00+00:00")
+    write(repo, "lectures/d.md", "# 讲座丁\n\n第一段人工修订的译文。\n\n第二段机器再次同步。\n")
+    shas["sync_d2"] = commit(repo, "[translation-sync] d again", "2025-04-15T00:00:00+00:00")
 
     write(root, "roster.yml", "people:\n  - id: ed\n    role: editor\n    emails: [ed@example.org]\n")
     write(root, "cfg.yml",
@@ -117,9 +127,9 @@ def test_scan_command_prints_corpus_summary(scanned, capsys):
     assert rc == 0
     printed = json.loads(capsys.readouterr().out)
     assert printed["config"] == "synthetic"
-    assert printed["translated"] == 3
-    assert printed["prose_lines"] == 9
-    assert printed["review_state"] == {"machine-only": 1, "human-touched": 1, "audit-stale": 1}
+    assert printed["translated"] == 4
+    assert printed["prose_lines"] == 12
+    assert printed["review_state"] == {"machine-only": 1, "human-touched": 2, "audit-stale": 1}
 
 
 def test_translation_moment_and_composition(artefacts):
@@ -127,20 +137,25 @@ def test_translation_moment_and_composition(artefacts):
     for d in docs.values():
         assert d["translated"] and d["translation_sha"] == shas["translation"]
     assert docs["lectures/a.md"]["composition"] == {"ai-initial": 3}
-    assert docs["lectures/a.md"]["baseline_survival_pct"] == 100.0
     assert docs["lectures/b.md"]["composition"] == {"ai-initial": 2, "human-editor": 1}
     assert docs["lectures/c.md"]["composition"] == {"ai-initial": 1, "ai-sync": 2}
-    assert run["documents"] == 3 and run["translated"] == 3
-    assert run["prose_lines"] == 9
-    assert run["composition"] == {"ai-initial": 6, "human-editor": 1, "ai-sync": 2}
-    assert run["composition_pct"] == {"ai-initial": 66.7, "human-editor": 11.1, "ai-sync": 22.2}
+    assert docs["lectures/d.md"]["composition"] == {"ai-initial": 1, "human-editor": 1, "ai-sync": 1}
+    # baseline survival is the ai-initial share of prose lines at HEAD
+    assert {f: d["baseline_survival_pct"] for f, d in docs.items()} == {
+        "lectures/a.md": 100.0, "lectures/b.md": 66.7, "lectures/c.md": 33.3, "lectures/d.md": 33.3}
+    assert run["documents"] == 4 and run["translated"] == 4
+    assert run["prose_lines"] == 12
+    assert run["composition"] == {"ai-initial": 7, "human-editor": 2, "ai-sync": 3}
+    assert run["composition_pct"] == {"ai-initial": 58.3, "human-editor": 16.7, "ai-sync": 25.0}
 
 
 def test_review_states(artefacts):
     run, docs, _ow, _shas = artefacts
-    a, b, c = docs["lectures/a.md"], docs["lectures/b.md"], docs["lectures/c.md"]
+    a, b, c, d = (docs[f"lectures/{n}.md"] for n in "abcd")
+    # a roster commit that changed no prose line is a technical fix, not a touch
     assert a["review_state"] == "machine-only"
-    assert a["first_human_touch"] is None and a["prose_churn_by_tier"] == {}
+    assert a["commits_by_tier"] == {"human-editor": 1}
+    assert a["first_human_touch"] is None and a["prose_churn_by_tier"] == {"human-editor": 0}
     assert b["review_state"] == "human-touched"
     assert b["syncs_since_last_human_touch"] == 0
     assert b["days_to_first_human_touch"] == 12
@@ -150,12 +165,17 @@ def test_review_states(artefacts):
     assert c["syncs_since_last_human_touch"] == 2
     assert c["commits_by_tier"] == {"human-editor": 1, "ai-sync": 2}
     assert c["prose_churn_by_tier"] == {"human-editor": 2, "ai-sync": 4}
-    assert run["review_state"] == {"machine-only": 1, "human-touched": 1, "audit-stale": 1}
+    # one sync after the touch, just below stale_after_syncs: 2; the sync before the
+    # touch is not counted
+    assert d["commits_by_tier"] == {"ai-sync": 2, "human-editor": 1}
+    assert d["syncs_since_last_human_touch"] == 1
+    assert d["review_state"] == "human-touched"
+    assert run["review_state"] == {"machine-only": 1, "human-touched": 2, "audit-stale": 1}
 
 
 def test_overwrites_by_prior_tier(artefacts):
     _run, _docs, ow, shas = artefacts
-    assert sorted(ow) == sorted([shas["sync1"], shas["sync2"]])
+    assert sorted(ow) == sorted([shas["sync1"], shas["sync2"], shas["sync_d1"], shas["sync_d2"]])
     first = ow[shas["sync1"]]["documents"]["lectures/c.md"]
     # the first sync replaced the editor's line
     assert first["prose_deleted_by_prior_tier"] == {"human-editor": 1}
@@ -164,16 +184,21 @@ def test_overwrites_by_prior_tier(artefacts):
     second = ow[shas["sync2"]]["documents"]["lectures/c.md"]
     assert second["prose_deleted_by_prior_tier"] == {"ai-initial": 1}
     assert second["examples"] == []
+    # d.md's later sync replaced a line its earlier sync wrote
+    assert ow[shas["sync_d2"]]["documents"]["lectures/d.md"]["prose_deleted_by_prior_tier"] == {"ai-sync": 1}
 
 
 def test_pairs_from_roster_edit(scanned, artefacts):
     _root, out, _shas = scanned
     shas = artefacts[3]
     pairs = [json.loads(ln) for ln in (out / "pairs.jsonl").open(encoding="utf-8")]
-    # sync and seed commits yield no pairs; the editor's commit yields one per document
-    assert sorted((p["document"], p["sha"], p["tier"]) for p in pairs) == [
-        ("lectures/b.md", shas["edit"][:8], "human-editor"),
-        ("lectures/c.md", shas["edit"][:8], "human-editor")]
+    # sync and seed commits yield no pairs; the editor's prose commit yields one per
+    # document, and the code-only commit one code-or-markup addition
+    assert sorted((p["document"], p["sha"], p["tier"], p["category"]) for p in pairs) == [
+        ("lectures/a.md", shas["code_fix"][:8], "human-editor", "code-or-markup"),
+        ("lectures/b.md", shas["edit"][:8], "human-editor", "terminology"),
+        ("lectures/c.md", shas["edit"][:8], "human-editor", "terminology"),
+        ("lectures/d.md", shas["edit"][:8], "human-editor", "terminology")]
 
 
 def test_freshness_against_source(artefacts):
@@ -193,7 +218,7 @@ def test_summary_command(scanned, artefacts, capsys):
     assert main(["summary", str(out)]) == 0
     text = capsys.readouterr().out
     assert "synthetic @ " in text
-    assert "3/3 documents translated, 9 prose lines" in text
-    assert "ai-initial" in text and "66.7%" in text
+    assert "4/4 documents translated, 12 prose lines" in text
+    assert "ai-initial" in text and "58.3%" in text
     assert "'audit-stale': 1" in text
-    assert "pairs: 2" in text
+    assert "pairs: 4" in text
