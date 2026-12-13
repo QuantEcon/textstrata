@@ -115,6 +115,7 @@ class Config:
     pr_channel: PrChannelConfig = field(default_factory=PrChannelConfig)
     overrides_file: str | None = None   # per-commit tier overrides (sha prefix -> tier)
     base_dir: Path = field(default_factory=Path)
+    path: Path | None = None            # the config file itself, when loaded from one
 
     def resolve(self, p: str | None) -> Path | None:
         if p is None:
@@ -172,6 +173,7 @@ def load_config(path: str | Path) -> Config:
         pr_channel=_sub(PrChannelConfig, raw.get("pr_channel"), "pr_channel"),
         overrides_file=raw.get("overrides"),
         base_dir=path.parent,
+        path=path,
     )
     cfg.repo = cfg.resolve(str(cfg.repo))  # type: ignore[assignment]
     if not (cfg.repo / ".git").exists():

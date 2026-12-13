@@ -62,6 +62,21 @@ A sync with no state record — pre-engine history, or a document the engine doe
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
 
+## The run record
+
+`run.json` records what the run depended on, so it can be reproduced: `head` (the scanned checkout),
+`source_head` (the source checkout's HEAD, `null` without one), and under `inputs` the sha256 of the
+config, roster and overrides files' contents (`config_sha256`, `roster_sha256`, `overrides_sha256`;
+`null` when the run had no such file) and `git_version` (blame and rename detection vary between git
+versions). Apart from `scanned_at`, nothing in it depends on when the scan ran.
+
+It also carries the corpus roll-ups of the per-document flow metrics, over translated documents:
+`prose_churn_by_tier` and `prose_char_churn_by_tier` (F1's numerators, summed), `machine_delivered_prose_lines`
+(F1's denominator: prose lines in each document's initial translation plus prose lines added by `ai-sync`
+commits after it — a line a sync rewrites counts as delivered again), `human_touched_documents` and
+`human_review_coverage_pct` (F6), and `median_days_to_first_human_touch` (F5, over touched documents;
+`null` when none is). No per-person field is rolled up.
+
 ## The PR-API channel
 
 Squash merges hide in-PR human cleanup and closed-unmerged PRs carry review comments no commit records.

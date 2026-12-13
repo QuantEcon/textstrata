@@ -47,6 +47,12 @@ def head_sha(repo: Path) -> str:
     return run(repo, "rev-parse", "HEAD").strip()
 
 
+def git_version() -> str:
+    """`git --version`, recorded in run.json: blame and rename detection vary by version."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+    return r.stdout.strip()
+
+
 def ls_files(repo: Path, glob: str) -> list[str]:
     return [p for p in run(repo, "ls-files", "--", glob).split("\n") if p]
 

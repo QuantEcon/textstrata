@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import csv
 import difflib
+import hashlib
 import json
 import re
+import statistics
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -28,6 +30,7 @@ from .git import (
     commit_meta,
     diff_u0,
     file_history,
+    git_version,
     head_sha,
     log_range,
     ls_files,
@@ -68,6 +71,13 @@ class DocResult:
 
 def _days(a: str, b: str) -> int:
     return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).days
+
+
+def _sha256(path: Path | None) -> str | None:
+    """Content hash of an input file (None when the run had no such file)."""
+    if path is None or not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def parse_state(text: str) -> dict[str, str]:
@@ -222,6 +232,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     subs: Counter = Counter()
     sub_examples: dict[tuple[str, str], tuple[str, str]] = {}
     overwrites: dict[str, dict] = {}
+    delivered_lines = 0   # prose lines the machine delivered: initial translations + sync additions
     rows_by_key = {(r["document"], r["sha"]): r for r in commit_rows}
 
     for f, d in docs.items():
@@ -243,6 +254,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         # similarity initial -> HEAD
         t_path = next((c.path for c in hist if c.sha == d.translation_sha), f)
         init_lines = show(repo, d.translation_sha, t_path).splitlines()  # type: ignore[arg-type]
+        delivered_lines += sum(1 for ln in init_lines if prose.is_prose(ln))
         head_lines = head_text.splitlines()
         if init_lines and head_lines:
             d.similarity_initial_head = round(
@@ -277,6 +289,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             row = rows_by_key[(f, c.sha)]
             row["prose_adds"], row["prose_dels"] = p_adds, p_dels
             row["prose_chars_added"], row["prose_chars_deleted"] = pc_adds, pc_dels
+            if tier == "ai-sync":
+                delivered_lines += p_adds
             pr = PR_RE.search(c.subject)
             if tier == "ai-sync":
                 # what did the machine replace? blame the deleted prose lines at the parent
@@ -405,14 +419,28 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     # ---- write artefacts ----------------------------------------------------------------
     translated = [d for d in docs.values() if d.translated]
     corpus: Counter = Counter()
+    churn_total: Counter = Counter()
+    char_churn_total: Counter = Counter()
     for d in translated:
         corpus.update(d.composition)
+        churn_total.update(d.prose_churn_by_tier)
+        char_churn_total.update(d.prose_char_churn_by_tier)
     tot = sum(corpus.values()) or 1
+    touched = sum(1 for d in translated if d.first_human_touch is not None)
+    days = [d.days_to_first_human_touch for d in translated if d.days_to_first_human_touch is not None]
+    src_repo = cfg.resolve(cfg.source.repo)
+    source_head = None
+    if src_repo is not None:
+        try:
+            source_head = head_sha(src_repo)
+        except GitError as e:
+            print(f"source repo {src_repo}: {e}", file=log)
     run = {
         "textstrata": __version__,
         "config": cfg.name,
         "repo": str(repo),
         "head": head,
+        "source_head": source_head,
         "scanned_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "documents": len(files),
         "translated": len(translated),
@@ -425,6 +453,20 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         "recurring_substitutions": sum(1 for c in subs.values() if c >= 2),
         "engine_strata": engine_strata,
         "tiers": list(TIERS),
+        # what the run depended on, so it can be reproduced (content hashes, not timestamps)
+        "inputs": {
+            "config_sha256": _sha256(cfg.path),
+            "roster_sha256": _sha256(cfg.resolve(cfg.people.roster)),
+            "overrides_sha256": _sha256(cfg.resolve(cfg.overrides_file)),
+            "git_version": git_version(),
+        },
+        # corpus roll-ups of the per-document flow metrics
+        "prose_churn_by_tier": dict(sorted(churn_total.items())),
+        "prose_char_churn_by_tier": dict(sorted(char_churn_total.items())),
+        "machine_delivered_prose_lines": delivered_lines,
+        "human_touched_documents": touched,
+        "human_review_coverage_pct": round(100 * touched / len(translated), 1) if translated else None,
+        "median_days_to_first_human_touch": statistics.median(days) if days else None,
     }
     (out_dir / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
     with (out_dir / "commits.jsonl").open("w", encoding="utf-8") as fh:
