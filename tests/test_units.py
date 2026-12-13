@@ -116,3 +116,19 @@ def test_baseline_strategy_validated(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline: {{strategy: state-file}}\n"
                  "machine: {state_dir: .translate/state}\n", encoding="utf-8")
     assert load_config(p).baseline.strategy == "state-file"
+
+
+def test_headings_and_links_are_prose_edits():
+    p = prose_han()
+    # a translated heading is a prose edit, not a localised code label
+    assert categorise("## Overview", "## 概述", p)[0] not in ("localise-code-label", "code-or-markup")
+    assert categorise("### Exercises", "### 练习", p)[0] not in ("localise-code-label", "code-or-markup")
+    # a sentence with a markdown link (brackets, `=` in the URL) likewise
+    assert categorise("See [the docs](https://example.org/?a=1) for more.", "参见[文档](https://example.org/?a=1)。",
+                      p)[0] not in ("localise-code-label", "code-or-markup")
+    # code-like lines are still localised code labels: a code comment (`# ` at level 1
+    # is read as a comment), indexing and assignment outside a link
+    assert categorise("# Update wealth", "# 更新财富", p)[0] == "localise-code-label"
+    assert categorise("    # Update wealth", "    # 更新财富", p)[0] == "localise-code-label"
+    assert categorise("label = 'x[0] wealth'", "label = 'x[0] 财富'", p)[0] == "localise-code-label"
+    assert categorise("ax.set_title('[a](b)')", "ax.set_title('[甲](b)')", p)[0] == "localise-code-label"
