@@ -73,7 +73,9 @@ all of the document's syncs read `unrecorded`, not only those after the rename.
 A commit that renames a document is measured against the document's previous path — the path of the
 preceding commit in its followed history: its diff compares the old path at the parent with the new path
 at the commit, and a renaming sync's overwrites are blamed at the parent under the old path. Its churn,
-pairs and overwrites therefore count only the lines it changed, as for any other commit.
+pairs and overwrites therefore count only the lines it changed, as for any other commit. A rename alone
+changes no prose, so a roster person's pure rename is not a human touch (it does not set
+`first_human_touch` or move `review_state`).
 
 A git call that fails during a scan (`git show`, `git diff`, a blame at the parent, a source-log range)
 is written to the scan log with the document and commit, so a gap in the numbers is visible; the scan

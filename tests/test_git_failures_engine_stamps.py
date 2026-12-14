@@ -216,3 +216,23 @@ def test_failed_source_log_range_is_logged(repo, tmp_path):
     assert got[0].startswith("lectures/b.md @ 0123456: git log ")
     docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
     assert docs["lectures/b.md"]["source"]["pending_commits"] is None
+
+
+def test_pure_rename_by_a_roster_person_is_not_a_human_touch(repo, tmp_path):
+    repo, _shas = repo
+    roster = tmp_path / "roster.yml"
+    roster.write_text("people:\n  - id: ed\n    role: editor\n    emails: [ed@example.org]\n", encoding="utf-8")
+    git(repo, "mv", "lectures/b.md", "lectures/c.md")
+    git(repo, "commit", "-q", "-m", "Rename b to c", date="2025-03-01T00:00:00+00:00", who=("Ed", "ed@example.org"))
+    sha = git(repo, "rev-parse", "HEAD")
+    cfg = make_cfg(repo)
+    cfg.people.roster = str(roster)
+    scan(cfg, tmp_path / "out", log=io.StringIO())
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    row = next(r for r in rows if r["document"] == "lectures/c.md" and r["sha"] == sha)
+    assert row["tier"] == "human-editor"
+    # a rename changes no prose, so it is not a touch
+    assert (row["prose_adds"], row["prose_dels"]) == (0, 0)
+    d = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))["lectures/c.md"]
+    assert d["first_human_touch"] is None
+    assert d["review_state"] == "machine-only"
