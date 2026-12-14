@@ -17,7 +17,13 @@ machine:
   # caught by the 2026-08-28 tier adjudication, where the wave read as ai-assisted
   sync: ['\[translation-sync\]', '\[action-translation\]', 'resync', '^Update translation: ']
   state_dir: .translate/state
-disclosure: {trailers: [AI-Assisted], authors: ['copilot-swe-agent']}
+disclosure:
+  # Assisted-by is QEP-5's disclosure line; its value `none` is the explicit negative
+  # (disclosure.negatives, default [none]) and discloses nothing
+  trailers: [AI-Assisted, Assisted-by]
+  authors: ['copilot-swe-agent']
+  # matched against the e-mail (or bare handle) in a Co-authored-by line, never the name
+  coauthors: ['^noreply@anthropic\.com$', '^(\d+\+)?copilot@users\.noreply\.github\.com$', '^(\d+\+)?copilot-swe-agent(\[bot\])?@users\.noreply\.github\.com$']
 people:
   roster: ../../../project-translation/team/reviewers.yml
   roles: {editor: human-editor, translator: human-translator}
