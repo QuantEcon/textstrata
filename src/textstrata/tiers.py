@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .config import Config
@@ -103,7 +104,12 @@ class TierContext:
 
     def classify_sha(self, repo: Path, sha: str, translation_sha: str | None,
                      translation_date: str | None) -> str:
-        """Classify a commit that is not in the document's followed history (e.g. a merge)."""
+        """Classify a commit that is not in the document's followed history (e.g. a merge).
+
+        With no history position to go by, it is placed by parsed author date; the
+        ISO strings carry differing UTC offsets and do not compare as text.
+        """
         c = commit_meta(repo, sha)
-        before = bool(translation_date and c.date < translation_date)
+        before = bool(translation_date
+                      and datetime.fromisoformat(c.date) < datetime.fromisoformat(translation_date))
         return self.classify(c, translation_sha, before)
