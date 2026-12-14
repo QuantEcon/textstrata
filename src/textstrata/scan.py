@@ -377,7 +377,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             d.source = {"source_sha": st.get("source-sha"), "model": st.get("model"),
                         "synced_at": st.get("synced-at"), "mode": st.get("mode"),
                         "tool_version": st.get("tool-version"), "pending_commits": None}
-            if st.get("source-sha"):
+            # a missing checkout: git cannot start there, so pending stays unknown (None)
+            if st.get("source-sha") and src_repo.is_dir():
                 try:
                     pend = log_range(src_repo, f"{st['source-sha']}..HEAD", f)
                     d.source["pending_commits"] = len(pend)

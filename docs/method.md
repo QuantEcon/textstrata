@@ -76,7 +76,8 @@ It also carries the corpus roll-ups of the per-document flow metrics, over trans
 commits after it — a line a sync rewrites counts as delivered again), `human_touched_documents` and
 `human_review_coverage_pct` (F6), and `median_days_to_first_human_touch` (F5, over touched documents,
 always a float; `null` when none is). A `source.repo` that is missing or not a git checkout gives a `null`
-`source_head` and a line in the scan log, not a failed scan. No per-person field is rolled up.
+`source_head` (and `null` `pending_commits` for every document) and a line in the scan log, not a
+failed scan. No per-person field is rolled up.
 
 ## The PR-API channel
 

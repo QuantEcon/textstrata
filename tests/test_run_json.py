@@ -151,10 +151,15 @@ def test_median_is_float_for_odd_counts(project):
 def test_missing_or_broken_source_checkout(project, source):
     root, _ = project
     (root / "notgit").mkdir()
+    # a state file with a source-sha, so the freshness pass would query the source too
+    write(root, "repo/.translate/state/a.md.yml", "source-sha: 0123456789abcdef\n")
+    commit(root / "repo", "State file", "2025-03-02T00:00:00+00:00")
     write(root, "cfg.yml", f"name: t\nrepo: repo\nsource: {{repo: {source}}}\n"
-                           "machine: {sync: ['\\[translation-sync\\]']}\n")
+                           "machine: {sync: ['\\[translation-sync\\]'], state_dir: .translate/state}\n")
     log = io.StringIO()
     run = scan(load_config(root / "cfg.yml"), root / "out", log=log)
     assert run["source_head"] is None
     assert f"source repo {root / source}" in log.getvalue()
     assert "source_head is null" in log.getvalue()
+    docs = json.loads((root / "out" / "documents.json").read_text(encoding="utf-8"))
+    assert docs["lectures/a.md"]["source"]["pending_commits"] is None
