@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from textstrata.config import load_config
 from textstrata.scan import scan
@@ -30,16 +31,18 @@ def test_intro_zh_cn_matches_study(tmp_path):
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=False).stdout.strip()
     assert head == STUDY_SHA, f"checkout must be at {STUDY_SHA[:7]}, got {head[:7]}"
     roster = os.environ.get("TEXTSTRATA_ROSTER")
-    cfg_text = (HERE.parent / "configs" / "quantecon" / "intro-zh-cn.yml").read_text(encoding="utf-8")
-    cfg_text = cfg_text.replace("repo: ../../../project-translation/repos/lecture-intro.zh-cn", f"repo: {repo}")
-    cfg_text = cfg_text.replace("  repo: ../../../project-translation/repos/lecture-python-intro\n", "")
-    cfg_text = cfg_text.replace("source:\n", "")
-    cfg_text = cfg_text.replace("  roster: ../../../project-translation/team/reviewers.yml\n",
-                                f"  roster: {roster}\n" if roster else "")
-    cfg_text = cfg_text.replace("overrides: overrides/intro-zh-cn.yml",
-                                f"overrides: {HERE.parent / 'configs/quantecon/overrides/intro-zh-cn.yml'}")
+    ref = HERE.parent / "configs" / "quantecon" / "intro-zh-cn.yml"
+    raw = yaml.safe_load(ref.read_text(encoding="utf-8"))
+    # edit the parsed reference config, so a change to it cannot silently skip a substitution
+    raw["repo"] = str(repo)
+    raw.pop("source")             # no source checkout: freshness is not compared
+    if roster:
+        raw["people"]["roster"] = roster
+    else:
+        raw["people"].pop("roster")
+    raw["overrides"] = str((ref.parent / raw["overrides"]).resolve())
     cfg_path = tmp_path / "cfg.yml"
-    cfg_path.write_text(cfg_text, encoding="utf-8")
+    cfg_path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     with open(os.devnull, "w") as devnull:
         run = scan(load_config(cfg_path), tmp_path / "out", log=devnull)
     assert run["prose_lines"] == 9214
