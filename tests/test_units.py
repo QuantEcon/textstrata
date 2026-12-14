@@ -1,7 +1,7 @@
 import pytest
 
 from textstrata.config import Config, ConfigError, ProseConfig, load_config
-from textstrata.git import Commit, parse_trailers
+from textstrata.git import Commit, iso_date, parse_trailers
 from textstrata.pairs import categorise, changed_chars, line_pairs, parse_hunks
 from textstrata.prose import Prose
 from textstrata.roster import Person, Roster
@@ -25,7 +25,9 @@ def test_categorise():
     p = prose_han()
     assert categorise("这些代理人都居住在一个单位正方形上。", "这些个体都居住在一个单位正方形上。", p)[0] == "terminology"
     assert categorise("首先解释增长事实是主要目的.", "首先解释增长事实是主要目的。", p)[0] == "punctuation-width"
-    assert categorise("路径 = np.empty((4, length))", "paths = np.empty((4, length))", p)[0] == "fluency" or True
+    # a short replacement in an otherwise unchanged line is word choice by the string
+    # rule, even when it turns a localised code label back into English
+    assert categorise("路径 = np.empty((4, length))", "paths = np.empty((4, length))", p)[0] == "terminology"
     assert categorise("x = 1", "x = 2", p)[0] == "code-or-markup"
     assert categorise("ax.set_xlabel('time')", "ax.set_xlabel('时间')", p)[0] == "localise-code-label"
     assert categorise("完全不同的一句话，没有任何重叠。", "这里讨论价格水平如何决定。", p)[0] == "retranslation"
@@ -116,3 +118,12 @@ def test_baseline_strategy_validated(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline: {{strategy: state-file}}\n"
                  "machine: {state_dir: .translate/state}\n", encoding="utf-8")
     assert load_config(p).baseline.strategy == "state-file"
+
+
+def test_iso_date_normalises_utc():
+    from datetime import datetime
+    # newer git writes `Z`, older `+00:00`: artefacts always carry `+00:00`
+    assert iso_date("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-01-01T00:00:00+00:00") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-08-04T19:51:17+10:00") == "2026-08-04T19:51:17+10:00"
+    assert datetime.fromisoformat(iso_date("2026-01-01T00:00:00Z")) == datetime.fromisoformat("2026-01-01T00:00:00+00:00")

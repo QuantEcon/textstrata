@@ -25,6 +25,7 @@ from .git import (
     Commit,
     GitError,
     blame_lines,
+    clear_caches,
     commit_meta,
     diff_u0,
     file_history,
@@ -164,6 +165,7 @@ def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit],
 
 def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     repo = cfg.repo
+    clear_caches()
     prose = Prose(cfg.prose)
     roster = Roster.load(cfg.resolve(cfg.people.roster))
     ctx = TierContext(cfg, roster, load_overrides(cfg))
