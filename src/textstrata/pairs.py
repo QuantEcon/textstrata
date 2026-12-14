@@ -70,7 +70,7 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
 def is_codeish(line: str, prose: Prose) -> bool:
     """Whether an untranslated line looks like code or markup whose label could be localised.
 
-    The code patterns come from config (`prose.code_patterns`).
+    The code patterns come from config (`prose.code_patterns`); with none, no line is.
     """
     if HEADING.match(line):
         return False
