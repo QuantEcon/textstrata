@@ -123,6 +123,7 @@ def test_failed_git_show_is_logged(repo, tmp_path, monkeypatch):
             return "", f"git show {sha}:{path}: fatal: simulated\n"
         return real(r, sha, path)
 
+    flaky.cache_clear = real.cache_clear  # a scan that clears git caches calls this
     monkeypatch.setattr(git_mod, "_show_cached", flaky)
     log = io.StringIO()
     scan(make_cfg(repo), tmp_path / "out", log=log)
@@ -168,6 +169,27 @@ def test_failed_parent_blame_is_logged_on_rename_sync(repo, tmp_path):
     assert len(got) == 1
     assert got[0].startswith(f"lectures/c.md @ {sha[:7]}: git blame ")
     assert "no such path lectures/c.md" in got[0]
+
+
+def test_failed_parent_blame_keeps_churn(repo, tmp_path, monkeypatch):
+    # as docs/method.md says: the sync's prose churn is counted, only its overwrite evidence is lost
+    repo, shas = repo
+    real = scan_mod.blame_lines
+
+    def flaky(r, rev, path):
+        if rev == shas["sync"] + "^" and path == "lectures/b.md":
+            raise GitError(f"git blame {rev} -- {path}: fatal: simulated")
+        return real(r, rev, path)
+
+    monkeypatch.setattr(scan_mod, "blame_lines", flaky)
+    log = io.StringIO()
+    scan(make_cfg(repo), tmp_path / "out", log=log)
+    assert [ln.split(": git ")[0] for ln in failures(log)] == [f"lectures/b.md @ {shas['sync'][:7]}"]
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    row = next(r for r in rows if r["sha"] == shas["sync"] and r["document"] == "lectures/b.md")
+    assert (row["prose_adds"], row["prose_dels"]) == (1, 1)
+    ow = json.loads((tmp_path / "out" / "overwrites.json").read_text(encoding="utf-8"))
+    assert list(ow[shas["sync"]]["documents"]) == ["lectures/a.md"]
 
 
 def test_failed_state_timeline_show_is_logged(repo, tmp_path):

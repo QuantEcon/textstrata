@@ -6,6 +6,7 @@ is, which tiers the roster roles map to — so the analysis modules stay generic
 """
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,26 @@ HAN_PUNCT_MAP: dict[str, str] = {
 
 class ConfigError(ValueError):
     pass
+
+
+SHA_PREFIX = re.compile(r"[0-9a-f]{7,40}")
+
+
+def sha_prefix(value: Any, where: str) -> str:
+    """Validate a commit SHA prefix from YAML: a string of 7 to 40 hex digits.
+
+    An unquoted all-digit SHA reaches us as a number (`0123456` is read as the
+    octal 42798), and would silently never match, so it is an error.
+    """
+    if isinstance(value, (int, float)):
+        raise ConfigError(f"{where}: SHA {value!r} was read by YAML as a number; quote it "
+                          "(for example '0123456')")
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: SHA must be a string of hex digits, got {value!r}")
+    v = value.strip().lower()
+    if not SHA_PREFIX.fullmatch(v):
+        raise ConfigError(f"{where}: {value!r} is not a SHA prefix of 7 to 40 hex digits")
+    return v
 
 
 @dataclass
@@ -153,6 +174,10 @@ def load_config(path: str | Path) -> Config:
     if prose.strategy == "source-diff":
         raise ConfigError("prose.strategy source-diff is planned but not implemented (Stage 2)")
     baseline = _sub(BaselineConfig, raw.get("baseline"), "baseline")
+    if not isinstance(baseline.overrides, dict):
+        raise ConfigError("baseline.overrides must be a mapping of document -> SHA prefix")
+    baseline.overrides = {str(doc): sha_prefix(sha, f"baseline.overrides.{doc}")
+                          for doc, sha in baseline.overrides.items()}
     if baseline.strategy not in ("script-jump", "state-file"):
         raise ConfigError(f"baseline.strategy must be script-jump or state-file, got {baseline.strategy!r}")
     machine = _sub(MachineConfig, raw.get("machine"), "machine")
@@ -187,12 +212,29 @@ def load_overrides(cfg: Config) -> dict[str, str]:
     p = cfg.resolve(cfg.overrides_file)
     if p is None:
         return {}
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    entries = raw.get("overrides", raw) if isinstance(raw, dict) else {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if raw is None:   # an empty file; `[]`, `false` or `0` are errors, not "no overrides"
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{p}: must be a mapping of SHA prefix -> tier (optionally under `overrides:`)")
+    entries = raw.get("overrides", raw)
+    if entries is None:   # `overrides:` with every entry commented out
+        entries = {}
+    if not isinstance(entries, dict):
+        raise ConfigError(f"{p}: `overrides` must be a mapping of SHA prefix -> tier")
     out: dict[str, str] = {}
     for sha, val in entries.items():
-        tier = val["tier"] if isinstance(val, dict) else val
+        prefix = sha_prefix(sha, f"{p}: override key")
+        tier = val.get("tier") if isinstance(val, dict) else val
         if tier not in TIERS:
-            raise ConfigError(f"override {sha}: unknown tier {tier!r}")
-        out[str(sha)] = tier
+            raise ConfigError(f"{p}: override {prefix}: unknown tier {tier!r}")
+        if prefix in out:
+            raise ConfigError(f"{p}: override {prefix} is listed twice")
+        out[prefix] = tier
+    # nested prefixes would both match one commit and only the first would ever apply
+    keys = sorted(out)
+    for a, b in itertools.pairwise(keys):
+        if b.startswith(a):
+            raise ConfigError(f"{p}: override {a} is a prefix of override {b}; both would match "
+                              "the same commits and only one could apply — keep one")
     return out
