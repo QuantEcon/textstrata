@@ -38,7 +38,16 @@ from .git import (
     ls_files,
     show,
 )
-from .pairs import CATEGORY_MAP, categorise, changed_chars, line_pairs, mine_substitutions, parse_hunks
+from .pairs import (
+    CATEGORY_MAP,
+    HEADING,
+    categorise,
+    changed_chars,
+    fenced_lines,
+    line_pairs,
+    mine_substitutions,
+    parse_hunks,
+)
 from .prose import Prose
 from .roster import Roster
 from .tiers import HUMAN_TIERS, TierContext
@@ -408,11 +417,20 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                 continue
             if tier == "seed":
                 continue
+            # fence state of the old side (the line the heading rule tests), read only
+            # when an untranslated heading-shaped old line needs it: one cached
+            # `git show` of the parent revision, as diffed above
+            old_fenced: frozenset[int] | None = None
             for pairs, adds, dels in paired:
-                for _ln, o, n in pairs:
+                for ln, o, n in pairs:
                     if o.strip() == n.strip():
                         continue
-                    cat, sim = categorise(o, n, prose)
+                    in_fence = False
+                    if HEADING.match(o) and not prose.is_prose(o):
+                        if old_fenced is None:
+                            old_fenced = fenced_lines(show(repo, f"{c.sha}^", c.path))
+                        in_fence = ln in old_fenced
+                    cat, sim = categorise(o, n, prose, in_fence)
                     d_chars, a_chars = changed_chars(o, n)
                     pairs_out.append({"document": f, "sha": c.sha[:8], "date": c.date[:10],
                                       "tier": tier, "pr": pr.group(1) if pr else None,

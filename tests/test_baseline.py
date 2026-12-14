@@ -177,6 +177,48 @@ def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     assert not any(p["category"] == "deletion" for p in mine)
 
 
+def test_heading_comment_in_code_cell(tmp_path):
+    # a column-0 `## ` comment inside a code cell is a code label; the same shape
+    # outside the fence is a heading, i.e. prose. Comments open and close the cell, and
+    # a heading follows the closer directly, so an off-by-one line lookup fails.
+    repo = tmp_path / "repo"
+    (repo / "lectures").mkdir(parents=True)
+    (repo / ".translate" / "state").mkdir(parents=True)
+    git(repo, "init", "-q")
+    doc = repo / "lectures" / "d.md"
+    before = ("# 讲座丁\n\n## Draw the plot\n\n这是机器翻译的第一稿。\n\n"
+              "```{code-cell} ipython3\n## First step\nx = 1\n## Draw the plot\n```\n## Results\n\n结果。\n")
+    doc.write_text(before, encoding="utf-8")
+    (repo / ".translate" / "state" / "d.md.yml").write_text("model: alpha-1\n", encoding="utf-8")
+    commit(repo, "Initial translation via translate init", "2026-03-20T10:00:00Z")
+    after = (before.replace("## Draw the plot", "## 画图").replace("## First step", "## 第一步")
+             .replace("## Results", "## 结果"))
+    doc.write_text(after, encoding="utf-8")
+    sha = commit(repo, "Translate the plot labels", "2026-04-01T10:00:00Z")
+    # the old side governs: a commit that removes the fence around an untranslated
+    # comment and translates it reads the line as it was, inside the cell
+    doc.write_text(after + "\n```{code-cell} ipython3\ny = 2\n## Old comment\ny = 3\n```\n",
+                   encoding="utf-8")
+    commit(repo, "Add a cell", "2026-04-02T10:00:00Z")
+    doc.write_text(after + "\ny = 2\n## 旧注释\ny = 3\n", encoding="utf-8")
+    unfence = commit(repo, "Unfence and translate", "2026-04-03T10:00:00Z")
+    cfg = make_cfg(repo)
+    cfg.prose.code_patterns = [r"^\s*[@#]", r"[=\[\]]"]
+    with open(os.devnull, "w") as devnull:
+        scan(cfg, tmp_path / "out", log=devnull)
+    pairs = [json.loads(ln) for ln in (tmp_path / "out" / "pairs.jsonl").open(encoding="utf-8")]
+    # in file order: heading (line 3), the cell's first and last lines (8, 10), the
+    # heading right after the closer (12)
+    got = [(p["before"], p["category"]) for p in pairs if p["sha"] == sha[:8]]
+    assert [b for b, _c in got] == ["## Draw the plot", "## First step", "## Draw the plot", "## Results"]
+    cats = [c for _b, c in got]
+    assert cats[0] not in ("localise-code-label", "code-or-markup")
+    assert cats[1] == cats[2] == "localise-code-label"
+    assert cats[3] not in ("localise-code-label", "code-or-markup")
+    assert {p["before"]: p["category"] for p in pairs if p["sha"] == unfence[:8]}["## Old comment"] \
+        == "localise-code-label"
+
+
 def test_trailers_from_git_and_coauthor_credit(tmp_path):
     from textstrata.git import commit_meta
     repo = tmp_path / "repo"

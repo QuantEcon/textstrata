@@ -2,7 +2,7 @@ import pytest
 
 from textstrata.config import Config, ConfigError, ProseConfig, load_config
 from textstrata.git import Commit, iso_date, parse_trailers
-from textstrata.pairs import categorise, changed_chars, line_pairs, parse_hunks
+from textstrata.pairs import categorise, changed_chars, fenced_lines, line_pairs, parse_hunks
 from textstrata.prose import Prose
 from textstrata.roster import Person, Roster
 from textstrata.tiers import TierContext
@@ -150,6 +150,90 @@ def test_headings_and_links_are_prose_edits():
     assert categorise("See ![plot](fig.png) below.", "见下图![图](fig.png)。", p)[0] != "localise-code-label"
     assert categorise("label = 'x[0] wealth'", "label = 'x[0] 财富'", p)[0] == "localise-code-label"
     assert categorise("ax.set_title('[a](b)')", "ax.set_title('[甲](b)')", p)[0] == "localise-code-label"
+
+
+def test_fenced_lines():
+    lines = [
+        "## Overview",            # 1
+        "```{code-cell} ipython3",  # 2 opener (an info string is allowed)
+        "## Draw the plot",       # 3 inside
+        "~~~",                    # 4 inside: a tilde line does not close a backtick fence
+        "``` x",                  # 5 inside: a closer takes no info string
+        "```",                    # 6 closer
+        "## Exercises",           # 7
+        "   ````",                # 8 opener, three spaces in
+        "```",                    # 9 inside: shorter than the opener
+        "## inner",               # 10 inside
+        "`````  ",                # 11 closer: longer, trailing spaces allowed
+        "    ```",                # 12 four spaces in: not a fence
+        "## after",               # 13
+        "~~~ `ok`",               # 14 opener: a tilde info string may hold backticks
+        "## unterminated",        # 15 inside to the end
+        "x = 1",                  # 16
+    ]
+    assert fenced_lines("\n".join(lines)) == {3, 4, 5, 9, 10, 15, 16}
+    assert fenced_lines("``` a`b\n## not code\n") == frozenset()  # a backtick info string may not hold `
+    assert fenced_lines("") == frozenset()
+    # lines are counted on `\n` only, as git counts them: a U+2028 or form feed inside a
+    # line does not shift the numbers, and a CRLF file reads like an LF one
+    for odd in ("\u2028", "\x0c", "\x85"):
+        assert fenced_lines(f"甲{odd}乙\n```\n## c\n```\n## h\n") == {3}
+    assert fenced_lines("```\r\n## c\r\n```\r\n## h\r\n") == {2}
+
+
+def test_fenced_lines_in_list_items():
+    # an opener right after a list marker opens a block in that item; its closer sits at
+    # the item's content indent, and a heading after the block is still outside
+    doc = "# 讲座丁\n\n这是机器翻译的第一稿。\n\n- ```python\n  x = 1\n  ```\n\n## Exercises\n\n这是练习。\n"
+    assert fenced_lines(doc) == {6}
+    assert categorise("## Exercises", "## 练习", prose_han(), in_fence=9 in fenced_lines(doc))[0] \
+        != "localise-code-label"
+    for marker in ("*", "+", "1.", "12)"):
+        pad = " " * (len(marker) + 1)
+        assert fenced_lines(f"{marker} ~~~\n{pad}## c\n{pad}~~~\n## h\n") == {2}, marker
+    # a closer counts its up-to-three spaces from the content indent: four more is content
+    assert fenced_lines("1. ```\n   a\n       ```\n      ```\n## h\n") == {2, 3}
+    # a non-blank line indented less than the item ends the item and its block; a blank
+    # line does not
+    assert fenced_lines("- ```\n  a\n\n  b\n## h\n") == {2, 3, 4}
+    assert fenced_lines("- ```\n  a\n```\n## in\n```\n## out\n") == {2, 4}
+    # a fence opened on its own line inside an item, up to three spaces in
+    assert fenced_lines("- 第一步：\n  ```python\n  ## c\n  ```\n## h\n") == {3}
+    # not a list marker: no space after it, or two markers
+    assert fenced_lines("-```\n## h\n") == frozenset()
+    assert fenced_lines("- - ```\n## h\n") == frozenset()
+
+
+def test_fenced_lines_tabs_and_items():
+    # a tab is expanded to a four-column stop: a tab-indented code line stays inside the
+    # item's block, and the two-space closer closes it
+    assert fenced_lines("- ```python\n\tpass\n  ```\n## Heading\n") == {2}
+    # a fence opened on its own line in an item takes the item's content indent: a closer
+    # up to three spaces further in closes it, and a dedent ends an unclosed one
+    assert fenced_lines("- item\n\n  ```\n  ## x\n    ```\n## Heading\n") == {4}
+    assert fenced_lines("- item\n\n  ```\n  ## x\n## Heading\n") == {4}
+    assert fenced_lines("1. item\n\n    ~~~\n   ## x\n## Heading\n") == {4}
+    # nested items: the innermost open item's indent counts, and a dedent closes items
+    assert fenced_lines("- a\n  - b\n\n       ```\n    c\n  ```\n## h\n") == {5}
+    # a line indented less than the item ends it: the next fence is at the top level
+    assert fenced_lines("- a\n\nprose\n  ```\n## in\n```\n## out\n") == {5}
+    # a top-level fence is unchanged by an item before it
+    assert fenced_lines("- a\n\n```\n## c\n```\n## h\n") == {4}
+
+
+def test_heading_inside_fence_is_code():
+    p = prose_han()
+    # inside a fence a `## ` line is a comment, at any indentation
+    assert categorise("## Draw the plot", "## 画图", p, in_fence=True)[0] == "localise-code-label"
+    assert categorise("  ## Draw the plot", "  ## 画图", p, in_fence=True)[0] == "localise-code-label"
+    assert categorise("    ## Draw the plot", "    ## 画图", p, in_fence=True)[0] == "localise-code-label"
+    # outside (and by default) it is still a heading
+    assert categorise("## Draw the plot", "## 画图", p, in_fence=False)[0] != "localise-code-label"
+    assert categorise("## Draw the plot", "## 画图", p)[0] != "localise-code-label"
+    # only the heading exemption is lifted: the patterns still decide, and prose stays prose
+    unset = prose_han(ProseConfig().code_patterns)
+    assert categorise("## Draw the plot", "## 画图", unset, in_fence=True)[0] != "localise-code-label"
+    assert categorise("这些代理人都居住。", "这些个体都居住。", p, in_fence=True)[0] == "terminology"
 
 
 def test_code_patterns_from_config(tmp_path):
