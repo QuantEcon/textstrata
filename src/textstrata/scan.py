@@ -381,7 +381,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     strata: dict[tuple, dict] = {}
     for r in commit_rows:
         initial = r["tier"] == "ai-initial"
-        if not (r["tier"] == "ai-sync" or (initial and r["engine_model"] is not None)):
+        stamped = r["engine_model"] is not None or r["engine_tool_version"] is not None
+        if not (r["tier"] == "ai-sync" or (initial and stamped)):
             continue
         key = (r["engine_model"], r["engine_tool_version"])
         s = strata.setdefault(key, {"model": key[0] or "unrecorded",

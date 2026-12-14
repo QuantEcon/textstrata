@@ -61,8 +61,9 @@ the machine's work per version (`engine_strata`: `sync_commits` counts `ai-sync`
 prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
-stay distinguishable. An initial draft with no state record (a translation that predates the engine) carries no stamp and
-is not counted in any stratum.
+stay distinguishable. An initial draft whose record has only one of `model` and `tool-version` is counted with the other
+`unrecorded`, as a sync would be. An initial draft with no state record (a translation that predates the engine),
+or whose record has neither field, carries no stamp and is not counted in any stratum.
 
 ## The PR-API channel
 

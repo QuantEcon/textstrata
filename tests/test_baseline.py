@@ -171,6 +171,24 @@ def test_engine_strata_in_scan(engine_repo, tmp_path):
     assert docs["lectures/b.md"]["baseline_survival_pct"] == 100.0
 
 
+def test_initial_stamp_with_tool_version_only(engine_repo, tmp_path):
+    # an initial draft whose state record has `tool-version` but no `model` is stamped
+    # and kept in engine_strata (model unrecorded), as a sync with that record would be
+    repo, _shas = engine_repo
+    (repo / "lectures" / "d.md").write_text("# 讲座丁\n\n只有工具版本的初稿。\n", encoding="utf-8")
+    (repo / ".translate" / "state" / "d.md.yml").write_text("mode: NEW\ntool-version: 0.3.0\n", encoding="utf-8")
+    d_sha = commit(repo, "Initial translation of d.md", "2026-07-10T09:00:00Z")
+    cfg = make_cfg(repo)
+    cfg.machine.sync = [r"\[translation-sync\]", "^Update translation: "]
+    with open(os.devnull, "w") as devnull:
+        run = scan(cfg, tmp_path / "out", log=devnull)
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").open(encoding="utf-8")]
+    d = next(r for r in rows if r["sha"] == d_sha)
+    assert (d["tier"], d["engine_model"], d["engine_tool_version"]) == ("ai-initial", None, "0.3.0")
+    assert ("unrecorded", "0.3.0", 0, 1) in [(s["model"], s["tool_version"], s["sync_commits"], s["initial_commits"])
+                                            for s in run["engine_strata"]]
+
+
 def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     repo, shas = engine_repo
     cfg = make_cfg(repo)
