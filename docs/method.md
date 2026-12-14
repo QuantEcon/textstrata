@@ -27,7 +27,7 @@ Rules are applied in order; the first match wins. Content rules come before auth
 
 Strategy `script-jump`: the first revision at which the document's ratio of target-script characters (whitespace removed) reaches `prose.threshold` (default 5%). This is computed from content, not commit messages, and survives generic PR titles.
 
-Strategy `state-file`: the first revision of the document's per-document state file (`machine.state_dir/<name>.yml`, renames followed) marks the moment — the engine's own record that it created the translation, available in repositories that are engine-managed from the start. When the engine landed the document and its state file as adjacent single-file commits, the moment is the last document revision not after the state file's creation. A document with no state file is untranslated under this strategy, and the scan log says so.
+Strategy `state-file`: the first revision of the document's per-document state file (`machine.state_dir/<name>.yml`, renames followed; for a renamed document, its merged record as described under *Engine-version strata*) marks the moment — the engine's own record that it created the translation, available in repositories that are engine-managed from the start. When the engine landed the document and its state file as adjacent single-file commits, the moment is the last document revision not after the state file's creation. A document with no state file is untranslated under this strategy, and the scan log says so.
 
 Under both strategies, documents whose history defeats the rule (a discarded draft, a regenerated translation, a missing state file) take a per-document override in `baseline.overrides`.
 
@@ -42,7 +42,7 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 | S1 | Composition | prose lines at HEAD by tier of last author (`git blame -w -M`) |
 | S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD |
 | S3 | Derived review state | `machine-only` (no prose-changing roster commit since translation) → `human-touched` → `audit-stale` (≥ `review_state.stale_after_syncs` machine syncs since the last touch) |
-| S4 | Freshness | source commits since the state file's `source-sha` (only with a source repo and state directory) |
+| S4 | Freshness | source commits since the `source-sha` of the state file at HEAD, read from git (only with a source repo and state directory) |
 | F1 | Human churn | prose lines added + deleted by roster-tier commits, per document — also in changed characters; normalise by machine-delivered lines or characters, against the engine strata below |
 | F2 | Overwrites | for each `ai-sync` commit, the prose lines it deleted, blamed at the parent, counted by prior tier |
 | F3 | Edit categories | pair counts by category and taxonomy bucket |
@@ -66,13 +66,17 @@ A sync that touches several documents is stamped per document, from each documen
 `overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
 first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
 to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
-path. The state file under the document's current name is used whenever it exists (on disk or in the
-history); when none does — a document renamed after the engine wrote its record under the old name — the
-state files under the document's earlier names, taken from the paths in its followed history, are tried
-newest name first, and the first one found is the document's record. One lookup serves the engine stamps,
-the `state-file` translation moment and freshness. The limit: documents that have shared a name share a
-record — two documents with one name in different folders, or a renamed document and a later document
-that took its old name.
+path, and the record follows the document through renames. The names it may be filed under are the
+document's current name, then the earlier names in its followed history, newest first; an earlier name
+that is the current name of another scanned document is skipped, because that record belongs to that
+document. The merged record is the state-file history of the newest of these names that has one in git,
+preceded by each earlier name's revisions dated before the first revision taken from the next-newer name.
+The engine stamps and the `state-file` translation moment use the merged record; freshness uses the
+newest name with a state file at HEAD. A document that was never renamed has exactly its state file's
+history. Only git is read, never the working tree, so untracked or uncommitted state files change nothing.
+The limit: documents that have shared a name share a record. Two documents with one name in different
+folders share one; and only the current names of scanned documents are skipped, so a record filed under
+an earlier name by a document that no longer carries it, or that lies outside `files`, is still taken.
 
 A git call that fails during a scan (`git show`, `git diff`, a blame at the parent, a source-log range)
 is written to the scan log with the document and commit, so a gap in the numbers is visible; the scan
