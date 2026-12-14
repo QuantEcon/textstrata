@@ -198,6 +198,23 @@ def test_fenced_lines_in_list_items():
     assert fenced_lines("- - ```\n## h\n") == frozenset()
 
 
+def test_fenced_lines_tabs_and_items():
+    # a tab is expanded to a four-column stop: a tab-indented code line stays inside the
+    # item's block, and the two-space closer closes it
+    assert fenced_lines("- ```python\n\tpass\n  ```\n## Heading\n") == {2}
+    # a fence opened on its own line in an item takes the item's content indent: a closer
+    # up to three spaces further in closes it, and a dedent ends an unclosed one
+    assert fenced_lines("- item\n\n  ```\n  ## x\n    ```\n## Heading\n") == {4}
+    assert fenced_lines("- item\n\n  ```\n  ## x\n## Heading\n") == {4}
+    assert fenced_lines("1. item\n\n    ~~~\n   ## x\n## Heading\n") == {4}
+    # nested items: the innermost open item's indent counts, and a dedent closes items
+    assert fenced_lines("- a\n  - b\n\n       ```\n    c\n  ```\n## h\n") == {5}
+    # a line indented less than the item ends it: the next fence is at the top level
+    assert fenced_lines("- a\n\nprose\n  ```\n## in\n```\n## out\n") == {5}
+    # a top-level fence is unchanged by an item before it
+    assert fenced_lines("- a\n\n```\n## c\n```\n## h\n") == {4}
+
+
 def test_heading_inside_fence_is_code():
     p = prose_han()
     # inside a fence a `## ` line is a comment, at any indentation

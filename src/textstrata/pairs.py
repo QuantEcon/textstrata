@@ -28,6 +28,9 @@ FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 # An opener may also follow a single list marker on the same line (`- ```python`,
 # `1. ~~~`); the block then belongs to the list item, at the item's content indent.
 FENCE_OPEN = re.compile(r"^ {0,3}((?:[-*+]|\d{1,9}[.)]) {1,4})?(`{3,}(?=[^`]*$)|~{3,})")
+# A list item's marker line, for the content indent of a fence opened on its own line
+# inside the item (`- step` then `  ```python`).
+LIST_ITEM = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])( {1,4}|$)")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
 # right after an identifier character (any script), `]` or `)` is indexing (`results[k](t)`,
 # `α[k](t)`), not a link. The destination may hold escaped parentheses and one level of
@@ -85,30 +88,46 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
 def fenced_lines(text: str) -> frozenset[int]:
     """1-based numbers of the lines inside fenced code blocks (delimiters excluded).
 
-    Lines are counted as git counts them, on `\\n` only (a trailing `\\r` is ignored).
-    CommonMark fences: an opener of three or more backticks or tildes, with up to three
-    leading spaces, is closed by a fence of the same character, at least as long, with
-    nothing after it but whitespace; an unclosed fence runs to the end of the text. An
-    opener directly after one list marker (`-`, `*`, `+`, `1.`, `1)`) opens a block in
-    that list item: its closer sits at the item's content indent (plus up to three
-    spaces), and a non-blank line indented less than that ends the item and the block.
-    Fences in block quotes, fences opened on their own line deeper than three spaces
-    (nested list items), and indented code blocks are not recognised.
+    Lines are counted as git counts them, on `\\n` only (a trailing `\\r` is ignored), and
+    tabs are expanded to four-column stops before indentation is measured. CommonMark
+    fences: an opener of three or more backticks or tildes, with up to three leading
+    spaces, is closed by a fence of the same character, at least as long, with nothing
+    after it but whitespace; an unclosed fence runs to the end of the text. A fence in a
+    list item, opened directly after its marker (`- ```python`) or on its own line at the
+    item's content indent plus up to three spaces, belongs to that item: its closer sits
+    at the content indent (plus up to three spaces), and a non-blank line indented less
+    than that ends the item and the block. An item is taken to end at the first non-blank
+    line, outside a fence, indented less than its content (a lazy continuation line ends
+    it too early, and a later fence is then read at the top level). Fences in block quotes
+    and indented code blocks are not recognised.
     """
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()       # the newline ending the last line starts no new line
     inside: list[int] = []
     opener, base = "", 0   # open fence's run of backticks or tildes; its content indent
+    items: list[int] = []  # content indents of the open list items, innermost last
     for i, raw in enumerate(lines, start=1):
-        line = raw.rstrip("\r")
-        if opener and base and line.strip() and len(line) - len(line.lstrip(" ")) < base:
+        line = raw.rstrip("\r").expandtabs(4)
+        indent = len(line) - len(line.lstrip(" "))
+        if opener and base and line.strip() and indent < base:
             opener, base = "", 0   # the list item ended, and its fence with it
         if not opener:
-            m = FENCE_OPEN.match(line)
+            if not line.strip():
+                continue
+            while items and indent < items[-1]:
+                items.pop()
+            cand = items[-1] if items else 0
+            m = FENCE_OPEN.match(line[cand:])
             if m:
                 opener = m.group(2)
-                base = m.start(2) if m.group(1) else 0
+                base = cand + m.start(2) if m.group(1) else cand
+                if m.group(1):
+                    items.append(base)
+                continue
+            li = LIST_ITEM.match(line[cand:])
+            if li and len(li.group(1)) <= 3:
+                items.append(cand + li.end() if li.group(2) else cand + li.end() + 1)
             continue
         m = FENCE.match(line[base:])
         if (m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener)
