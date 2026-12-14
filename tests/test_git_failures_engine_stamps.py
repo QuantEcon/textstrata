@@ -95,7 +95,7 @@ def test_failed_git_show_is_logged(repo, tmp_path, monkeypatch):
             return "", f"git show {sha}:{path}: fatal: simulated\n"
         return real(r, sha, path)
 
-    flaky.cache_clear = real.cache_clear  # scan clears git caches by this name
+    flaky.cache_clear = real.cache_clear  # a scan that clears git caches calls this
     monkeypatch.setattr(git_mod, "_show_cached", flaky)
     log = io.StringIO()
     scan(make_cfg(repo), tmp_path / "out", log=log)
