@@ -24,7 +24,9 @@ from .config import TIERS, Config, load_overrides
 from .git import (
     Commit,
     GitError,
+    all_commits,
     blame_lines,
+    clear_caches,
     commit_meta,
     diff_u0,
     file_history,
@@ -188,6 +190,11 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str, hist: list
         if t_sha is None:
             print(f"  {f}: baseline override {forced} matches no commit in its history; "
                   "treated as untranslated", file=log)
+        matched = sorted({c.sha for c in hist if c.sha.startswith(forced)})
+        if len(matched) > 1:
+            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+                  f"({', '.join(m[:12] for m in matched)}); using the newest, {str(t_sha)[:12]}; "
+                  "lengthen the prefix", file=log)
         return t_sha, t_date
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log, taken)
@@ -220,12 +227,16 @@ def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit], log,
 
 def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     repo = cfg.repo
+    clear_caches()
     prose = Prose(cfg.prose)
     roster = Roster.load(cfg.resolve(cfg.people.roster))
     ctx = TierContext(cfg, roster, load_overrides(cfg))
     out_dir.mkdir(parents=True, exist_ok=True)
     head = head_sha(repo)
     files = ls_files(repo, cfg.files)
+    for doc in sorted(set(cfg.baseline.overrides) - set(files)):
+        print(f"  {doc}: baseline override for a document not in `files` ({cfg.files}); ignored",
+              file=log)
     taken = frozenset(Path(f).name for f in files)  # current names: their state records are theirs
     print(f"{cfg.name}: {len(files)} documents at {head[:7]}", file=log)
 
@@ -235,6 +246,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     histories: dict[str, list[Commit]] = {}
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
+    # an override prefix is ambiguous against every commit reachable from HEAD, known before
+    # any commit is classified (followed histories leave out merges, which blame can reach);
+    # without per-commit overrides there is nothing to judge, so the history is not walked
+    if ctx.overrides:
+        ctx.know_commits(all_commits(repo))
     for f in files:
         hist = file_history(repo, f)
         histories[f] = hist
@@ -305,8 +321,13 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         if init_lines and head_lines:
             d.similarity_initial_head = round(
                 difflib.SequenceMatcher(None, init_lines, head_lines).ratio(), 4)
-        # commits after the translation moment
-        post = [c for c in hist if d.translation_date and c.date > d.translation_date]
+        # commits after the translation moment, by position in the followed history:
+        # author dates carry the author's UTC offset, so comparing them as strings
+        # misorders commits made in different time zones
+        t_idx = next((i for i, c in enumerate(hist) if c.sha == d.translation_sha), None)
+        if t_idx is None:   # every translation_moment path picks from hist; guard the invariant
+            raise RuntimeError(f"{f}: translation commit {d.translation_sha} not in its followed history")
+        post = hist[t_idx + 1:]
         d.commits_by_tier = dict(Counter(tier_of[(f, c.sha)] for c in post))
         # per-commit diffs: prose churn, pairs, overwrites
         churn: Counter = Counter()
@@ -407,16 +428,20 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                   and (rows_by_key[(f, c.sha)]["prose_adds"] + rows_by_key[(f, c.sha)]["prose_dels"])
                   >= cfg.review_state.min_prose_lines]
         if humans:
-            d.first_human_touch = min(c.date for c in humans)
-            d.last_human_touch = max(c.date for c in humans)
-            d.days_to_first_human_touch = _days(d.translation_date, d.first_human_touch)  # type: ignore[arg-type]
+            # first and last by history position (`humans` keeps `post`'s order), like `post` itself;
+            # an author date skewed before the translation floors the day count at 0
+            d.first_human_touch = humans[0].date
+            d.last_human_touch = humans[-1].date
+            d.days_to_first_human_touch = max(0, _days(d.translation_date, d.first_human_touch))  # type: ignore[arg-type]
             ids = set()
             for c in humans:
                 person = roster.resolve_email(c.email)
                 ids.add(person.id if person else c.author)
             d.human_ids = sorted(ids)
+            # syncs after the last human touch in history order (`humans` keeps `post`'s order)
+            last_idx = post.index(humans[-1])
             d.syncs_since_last_human_touch = sum(
-                1 for c in post if tier_of[(f, c.sha)] == "ai-sync" and c.date > d.last_human_touch)
+                1 for c in post[last_idx + 1:] if tier_of[(f, c.sha)] == "ai-sync")
             d.review_state = ("audit-stale"
                               if d.syncs_since_last_human_touch >= cfg.review_state.stale_after_syncs
                               else "human-touched")
@@ -434,6 +459,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                     d.source["pending_subjects"] = [s for _h, _d, s in pend][:5]
                 except GitError as e:
                     git_failed(log, f, st["source-sha"])(str(e))
+
+    for line in ctx.override_report():
+        print(f"  {line}", file=log)
 
     # ---- engine-version strata over the machine's sync work -----------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine
