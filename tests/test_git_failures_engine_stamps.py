@@ -99,7 +99,9 @@ def test_strata_sync_counts(repo, tmp_path):
     sync3 = commit(repo, "[translation-sync] a and b again", "2025-04-01T00:00:00+00:00")
     run = scan(make_cfg(repo), tmp_path / "out", log=io.StringIO())
     strata = {(s["model"], s["tool_version"]): s for s in run["engine_strata"]}
-    assert {k: (s["sync_commits"], s["sync_documents"]) for k, s in strata.items()} == {
+    # strata with sync work (a stratum may exist for other machine work only)
+    assert {k: (s["sync_commits"], s["sync_documents"]) for k, s in strata.items()
+            if s["sync_commits"]} == {
         ("alpha", "1.1"): (2, 2), ("beta", "2.1"): (1, 1), ("gamma", "3.0"): (1, 2)}
     rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
     syncs = [r for r in rows if r["tier"] == "ai-sync"]
