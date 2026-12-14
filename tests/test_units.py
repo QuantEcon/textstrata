@@ -156,10 +156,10 @@ def test_code_patterns_from_config(tmp_path):
         assert yaml.safe_load((root / name).read_text(encoding="utf-8"))["prose"]["code_patterns"] == QE_CODE
     # the default is empty: with no patterns configured, no line is a code label
     assert ProseConfig().code_patterns == []
-    neutral = prose_han(ProseConfig().code_patterns)
+    unset = prose_han(ProseConfig().code_patterns)
     for old, new in (("ax.set_xlabel('time')", "ax.set_xlabel('时间')"), ("# Update wealth", "# 更新财富"),
                      ("label = 'wealth'", "label = '财富'"), ("## Overview", "## 概述")):
-        assert categorise(old, new, neutral)[0] != "localise-code-label"
+        assert categorise(old, new, unset)[0] != "localise-code-label"
     # a configured pattern brings the category back
     assert categorise("label = 'wealth'", "label = '财富'", prose_han(["="]))[0] == "localise-code-label"
     # validated at load
@@ -171,3 +171,6 @@ def test_code_patterns_from_config(tmp_path):
     p.write_text(f"name: t\nrepo: {tmp_path}\nprose: {{code_patterns: 'np\\.'}}\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="list of regex strings"):
         load_config(p)
+    # the key with every entry commented out means no patterns
+    p.write_text(f"name: t\nrepo: {tmp_path}\nprose:\n  code_patterns:\n  #  - 'np\\.'\n", encoding="utf-8")
+    assert load_config(p).prose.code_patterns == []
