@@ -29,8 +29,16 @@ FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 # `1. ~~~`); the block then belongs to the list item, at the item's content indent.
 FENCE_OPEN = re.compile(r"^ {0,3}((?:[-*+]|\d{1,9}[.)]) {1,4})?(`{3,}(?=[^`]*$)|~{3,})")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
-# right after an identifier character, `]` or `)` is indexing (`results[k](t)`), not a link.
-MD_LINK = re.compile(r"(?<![A-Za-z0-9_\])])!?\[[^\]\n]*\]\([^)\n]*\)")
+# right after an identifier character (any script), `]` or `)` is indexing (`results[k](t)`,
+# `α[k](t)`), not a link. The destination may hold escaped parentheses and one level of
+# balanced ones (`Guide_(v2)`).
+MD_LINK = re.compile(r"(?<![\w\])])!?\[[^\]\n]*\]\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)")
+# A quoted string in code position (after `(`, `=`, `[`, `{`): link-shaped text inside it is
+# string content (`print('[a](b)')`), not a markdown link, and is left for the code patterns.
+CODE_STRING = re.compile(r"""[(=\[{]\s*[rbfuRBFU]{0,2}(['"])(?:\\.|(?!\1)[^\\\n])*\1""")
+# A link is masked, not deleted, so a word after a leading link (`[Download](u) from ...`)
+# does not become the start of the line for anchored patterns.
+LINK_MASK = "\ufffc"
 PUNCT_ONLY = re.compile(r"[\d\s.,，。%$()（）:：;；*#\-—>]*")
 
 CATEGORIES = ("terminology", "fluency", "retranslation", "addition", "deletion",
@@ -120,8 +128,18 @@ def is_codeish(line: str, prose: Prose, in_fence: bool = False) -> bool:
     """
     if HEADING.match(line) and not in_fence:
         return False
-    stripped = MD_LINK.sub("", line)
-    return any(p.search(stripped) for p in prose.code)
+    masked = mask_links(line)
+    return any(p.search(masked) for p in prose.code)
+
+
+def mask_links(line: str) -> str:
+    """Replace inline links and images with LINK_MASK, except inside a quoted string in code."""
+    strings = [m.span() for m in CODE_STRING.finditer(line)]
+
+    def mask(m: re.Match) -> str:
+        inside = any(a <= m.start() < b for a, b in strings)
+        return m.group(0) if inside else LINK_MASK
+    return MD_LINK.sub(mask, line)
 
 
 def categorise(old: str, new: str, prose: Prose, in_fence: bool = False) -> tuple[str, float]:

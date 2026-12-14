@@ -241,3 +241,20 @@ def test_code_patterns_from_config(tmp_path):
     # the key with every entry commented out means no patterns
     p.write_text(f"name: t\nrepo: {tmp_path}\nprose:\n  code_patterns:\n  #  - 'np\\.'\n", encoding="utf-8")
     assert load_config(p).prose.code_patterns == []
+
+
+def test_link_masking_edge_cases():
+    p = prose_han()
+    # a destination with balanced parentheses is consumed whole, leaving no `?lang=en)` tail
+    assert categorise("See [the guide](https://example.org/Guide_(v2)?lang=en).",
+                      "参见[指南](https://example.org/Guide_(v2)?lang=en)。", p)[0] != "localise-code-label"
+    assert categorise(r"See [it](https://example.org/a\)b=1).", r"见[此](https://example.org/a\)b=1)。",
+                      p)[0] != "localise-code-label"
+    # indexing after a non-ASCII identifier is not a link
+    assert categorise("α[k](t)", "α[k](t)  # 计算", p)[0] == "localise-code-label"
+    # a masked leading link does not expose the next word to anchored patterns
+    assert categorise("[Download](https://example.org/file) from the project page.",
+                      "从项目页面[下载](https://example.org/file)。", p)[0] != "localise-code-label"
+    # link-shaped text inside a string literal in code is string content, not a link
+    assert categorise("print('[a](b)')", "print('[甲](b)')", p)[0] == "localise-code-label"
+    assert categorise('print(f"[x](y)")', 'print(f"[甲](y)")', p)[0] == "localise-code-label"
