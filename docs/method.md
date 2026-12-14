@@ -63,15 +63,17 @@ A sync with no state record — pre-engine history, or a document the engine doe
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
 
+Two counts of sync work are given per stratum. `sync_commits` is the number of distinct sync commits
+with at least one document stamped with that version, so a sync whose documents carry different records
+is counted once in each stratum it spans, and the strata's `sync_commits` can sum to more than the number
+of sync commits. `sync_documents` is the number of (document, sync commit) rows stamped with that
+version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so `sync_documents` sums
+across strata to the total number of `ai-sync` rows.
+
 A sync that touches several documents is stamped per document, from each document's own state file:
 `overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
 first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
-to that document's version. Two counts of sync work are given per stratum. `sync_commits` is the number
-of distinct sync commits with at least one document stamped with that version, so a sync whose documents
-carry different records is counted once in each stratum it spans, and the strata's `sync_commits` can sum
-to more than the number of sync commits. `sync_documents` is the number of (document, sync commit) rows
-stamped with that version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so
-`sync_documents` sums across strata to the total number of `ai-sync` rows. State files are matched by file name (`<state_dir>/<name>.yml`), not by
+to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
 path, so two documents with one name in different folders share a record, and a renamed document is
 looked up under its current name only: if no state file carries that name (the engine kept the old one),
 all of the document's syncs read `unrecorded`, not only those after the rename.

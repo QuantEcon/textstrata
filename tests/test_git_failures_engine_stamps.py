@@ -87,21 +87,27 @@ def test_per_document_engine_stamp(repo, tmp_path):
 
 
 def test_strata_sync_counts(repo, tmp_path):
-    # a second sync touches a.md only; its record is the one last in force (alpha 1.1)
     repo, shas = repo
+    # a second sync touches a.md only; its record is the one last in force (alpha 1.1)
     write(repo, "lectures/a.md", "# 讲座甲\n\n甲的第二次同步。\n")
     sync2 = commit(repo, "[translation-sync] a again", "2025-03-01T00:00:00+00:00")
+    # a third sync touches both documents, and both state files record the same engine
+    write(repo, "lectures/a.md", "# 讲座甲\n\n甲的第三次同步。\n")
+    write(repo, "lectures/b.md", "# 讲座乙\n\n乙的第二次同步。\n")
+    write(repo, ".translate/state/a.md.yml", "model: gamma\ntool-version: 3.0\n")
+    write(repo, ".translate/state/b.md.yml", "model: gamma\ntool-version: 3.0\n")
+    sync3 = commit(repo, "[translation-sync] a and b again", "2025-04-01T00:00:00+00:00")
     run = scan(make_cfg(repo), tmp_path / "out", log=io.StringIO())
     strata = {(s["model"], s["tool_version"]): s for s in run["engine_strata"]}
     assert {k: (s["sync_commits"], s["sync_documents"]) for k, s in strata.items()} == {
-        ("alpha", "1.1"): (2, 2), ("beta", "2.1"): (1, 1)}
+        ("alpha", "1.1"): (2, 2), ("beta", "2.1"): (1, 1), ("gamma", "3.0"): (1, 2)}
     rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
     syncs = [r for r in rows if r["tier"] == "ai-sync"]
-    assert {r["sha"] for r in syncs} == {shas["sync"], sync2}
-    # sync_commits counts the two-engine sync in both strata: 3 for 2 sync commits
-    assert sum(s["sync_commits"] for s in strata.values()) == 3
+    assert {r["sha"] for r in syncs} == {shas["sync"], sync2, sync3}
+    # sync_commits counts the two-engine sync in both strata: 4 for 3 sync commits
+    assert sum(s["sync_commits"] for s in strata.values()) == 4
     # sync_documents is additive: it totals the ai-sync rows
-    assert sum(s["sync_documents"] for s in strata.values()) == len(syncs) == 3
+    assert sum(s["sync_documents"] for s in strata.values()) == len(syncs) == 5
 
 
 def test_failed_git_show_is_logged(repo, tmp_path, monkeypatch):
