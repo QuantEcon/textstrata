@@ -221,26 +221,43 @@ def show(repo: Path, sha: str, path: str, on_error=None) -> str:
 
 
 @lru_cache(maxsize=8192)
-def _meta_cached(repo: str, sha: str) -> tuple[str, str, str, str, str]:
-    out = run(Path(repo), "show", "-s", *LOG_OPTS, f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%b", sha)
-    an, ae, date, subject, body = out.split(SEP, 4)
-    return an, ae, iso_date(date), subject, body
+def _meta_cached(repo: str, sha: str, trailer_keys: tuple[str, ...]) -> tuple[str, str, str, str, str, str]:
+    # git's own trailer parsing: only the message's final trailer block, continuation
+    # lines unfolded, with `:` as the only separator whatever the configuration says.
+    # Declaring the keys we read as configured trailers makes git accept a final
+    # paragraph that mixes them with free text (it needs >=25% trailer lines then).
+    cfg: list[str] = ["-c", "trailer.separators=:"]
+    for key in trailer_keys:
+        cfg += ["-c", f"trailer.{key.lower()}.key={key}"]
+    out = run(Path(repo), *cfg, "show", "-s", *LOG_OPTS,
+              f"--format=%an{SEP}%ae{SEP}%aI{SEP}%s{SEP}%(trailers:only,unfold){SEP}%b", sha)
+    an, ae, date, subject, trailers, body = out.split(SEP, 5)
+    return an, ae, iso_date(date), subject, trailers, body
 
 
-TRAILER = re.compile(r"^([A-Za-z][A-Za-z-]*):\s*(.+?)\s*$", re.MULTILINE)
+# horizontal whitespace only: `\s` would carry an empty value across the newline into the next trailer
+TRAILER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
-def commit_meta(repo: Path, sha: str) -> Commit:
-    """Author, date, subject, body and parsed trailers for any commit (cached)."""
-    an, ae, date, subject, body = _meta_cached(str(repo), sha)
+def commit_meta(repo: Path, sha: str, trailer_keys: tuple[str, ...] = ("Co-authored-by",)) -> Commit:
+    """Author, date, subject, body and trailers (from git's trailer block) for any commit (cached).
+
+    `trailer_keys` are declared to git as configured trailers (see `_meta_cached`).
+    """
+    an, ae, date, subject, trailers, body = _meta_cached(str(repo), sha, tuple(trailer_keys))
     c = Commit(sha=sha, author=an, email=ae, date=date, subject=subject, body=body)
-    c.trailers = parse_trailers(body)
+    c.trailers = parse_trailers(trailers)
     return c
 
 
-def parse_trailers(body: str) -> dict[str, list[str]]:
+def parse_trailers(block: str) -> dict[str, list[str]]:
+    """`{key (lower case): [values]}` from git's `%(trailers:only,unfold)` output.
+
+    The input is the trailer block git has already separated from the body;
+    this only splits its `Key: value` lines.
+    """
     out: dict[str, list[str]] = {}
-    for key, val in TRAILER.findall(body or ""):
+    for key, val in TRAILER.findall(block or ""):
         out.setdefault(key.lower(), []).append(val)
     return out
 

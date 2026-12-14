@@ -25,8 +25,12 @@ machine:
   state_dir: .translate/state      # optional: per-document state files (freshness, provenance)
   require_state_change: false      # when true, a sync must also touch state_dir to count
 disclosure:
-  trailers: [AI-Assisted]          # commit trailers that mark AI assistance
+  trailers: [AI-Assisted]          # commit trailers that mark AI assistance (read from git's trailer block)
+  negatives: [none]                # trailer values that disclose nothing (case-insensitive; default [none])
   authors: ['copilot-swe-agent']   # AI coding agents: ai-assisted, never ai-sync
+  coauthors: []                    # regexes on the e-mail (or bare handle) of a Co-authored-by line
+                                   # that mark an AI co-author, e.g. ['^noreply@anthropic\.com$'];
+                                   # matched against the address only, never the display name
 people:
   roster: ../team/reviewers.yml    # people file, see below
   roles: {editor: human-editor, translator: human-translator}
@@ -50,6 +54,10 @@ people:                       # `reviewers:` is accepted as an alias
 ```
 
 Resolution is by e-mail, then by the handle embedded in a GitHub noreply address. Anyone not resolved is `ai-assisted` by default; list unresolved authors from `commits.jsonl` and either add them to the roster or leave them — the default-deny is deliberate.
+
+## Disclosure
+
+Trailers are taken from the commit message's trailer block as git itself parses it (`%(trailers:only,unfold)`, folded lines joined). The block is the message's **final paragraph**, and git accepts it only when it is entirely trailers, or at least 25% trailer lines including a recognised one; every key in `disclosure.trailers`, and `Co-authored-by`, is declared to git as recognised, so `Assisted-by: Claude Code` followed by a free-text line is still read. Anything outside the final paragraph is not read: a line such as `Note: see below` in the body is not a trailer, and neither is a `Co-authored-by:` line in a middle paragraph (as in some GitHub squash-merge bodies, `* fix` / `Co-authored-by: …` / `* tidy`). A commit is `ai-assisted` (rule 3, which outranks the roster roles) when it carries one of `disclosure.trailers` with a value other than a `disclosure.negatives` entry (`Assisted-by: none` is the explicit statement that no AI was used), or a `Co-authored-by:` line whose address matches one of `disclosure.coauthors`. The pattern is searched, case-insensitively, in the address: the last `<…>` anywhere in the value (so `Name <addr> (via web)` works), or the value itself when it is a single-word handle. A value with neither (a bare display name) has no address and never matches; the display name is never consulted. `coauthors` is empty by default; the QuantEcon configurations list Anthropic's and GitHub Copilot's no-reply addresses.
 
 ## Per-commit overrides
 

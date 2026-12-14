@@ -17,9 +17,9 @@ Rules are applied in order; the first match wins. Content rules come before auth
 
 1. Bot author (other than a declared AI agent), or the machine's sync signature (subject regexes; optionally also a change under the state directory) → `ai-sync`
 2. The document's translation moment → `ai-initial`. Per-commit overrides (a reviewed data file) apply here and may not reclassify rules 1–2.
-3. Disclosed AI assistance — a configured trailer (`AI-Assisted:`), or an AI-agent author → `ai-assisted`
+3. Disclosed AI assistance — a configured disclosure trailer (`AI-Assisted:`, `Assisted-by:`) whose value is not a declared negative (`none`), a `Co-authored-by:` line whose e-mail or handle matches `disclosure.coauthors` (an AI co-author), or an AI-agent author → `ai-assisted`. Trailers are read from git's own trailer block (`%(trailers:only,unfold)`): the message's final paragraph, accepted when it is all trailers or at least 25% trailer lines including a recognised one (the disclosure keys and `Co-authored-by` are declared recognised, so a disclosure followed by free text still counts). A body line that merely looks like `Key: value`, or a `Co-authored-by:` in a middle paragraph, is not read; before this rule a regex read such lines anywhere in the body. Co-author patterns are matched against the address in `<…>` (or a single-word handle), never the display name. Rule 3 outranks 4–5: an AI co-author on a roster member's commit makes it `ai-assisted`.
 4. Author e-mail (or GitHub noreply handle) resolves to roster role `editor` → `human-editor`
-5. …to role `translator` → `human-translator`. A roster member named in a `Co-authored-by:` trailer on an otherwise non-roster commit is credited (the path for reviewers without accounts).
+5. …to role `translator` → `human-translator`. A roster member named in a `Co-authored-by:` trailer on an otherwise non-roster commit is credited (the path for reviewers without accounts), and that member's roster id is what `human_ids` records — never a display name.
 6. Commit precedes the translation moment → `seed`
 7. Anything else → `ai-assisted` (default-deny: a maintainer reviewing with AI assistance is not human signal)
 

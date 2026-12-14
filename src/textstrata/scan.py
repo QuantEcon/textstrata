@@ -271,7 +271,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if c.sha == t_sha:
                 before = False
             # trailers are needed for rules 3 and 5 (cached per commit)
-            c.trailers = commit_meta(repo, c.sha).trailers
+            c.trailers = commit_meta(repo, c.sha, ctx.trailer_keys).trailers
             tier = ctx.classify(c, t_sha, before and c.sha != t_sha)
             tier_of[(f, c.sha)] = tier
             row = {"document": f, "sha": c.sha, "author": c.author, "email": c.email,
@@ -451,10 +451,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             d.first_human_touch = humans[0].date
             d.last_human_touch = humans[-1].date
             d.days_to_first_human_touch = max(0, _days(d.translation_date, d.first_human_touch))  # type: ignore[arg-type]
-            ids = set()
-            for c in humans:
-                person = roster.resolve_email(c.email)
-                ids.add(person.id if person else c.author)
+            # roster ids only (author, else the co-author credited); a commit made human
+            # by an override with no roster identity adds none — never a display name
+            ids = {p.id for p in (ctx.credited_person(c) for c in humans) if p is not None}
             d.human_ids = sorted(ids)
             # syncs after the last human touch in history order (`humans` keeps `post`'s order)
             last_idx = post.index(humans[-1])

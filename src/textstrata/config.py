@@ -94,6 +94,8 @@ class MachineConfig:
 class DisclosureConfig:
     trailers: list[str] = field(default_factory=lambda: ["AI-Assisted"])
     authors: list[str] = field(default_factory=lambda: [r"copilot-swe-agent"])   # AI agents
+    coauthors: list[str] = field(default_factory=list)   # regexes on a Co-authored-by address
+    negatives: list[str] = field(default_factory=lambda: ["none"])   # trailer values that disclose nothing
 
 
 @dataclass
@@ -200,6 +202,15 @@ def load_config(path: str | Path) -> Config:
         base_dir=path.parent,
         path=path,
     )
+    for key in ("trailers", "authors", "coauthors", "negatives"):
+        val = getattr(cfg.disclosure, key)
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            raise ConfigError(f"disclosure.{key} must be a list of strings")
+    for pat in (*cfg.disclosure.authors, *cfg.disclosure.coauthors):
+        try:
+            re.compile(pat)
+        except re.error as e:
+            raise ConfigError(f"disclosure: bad regex {pat!r}: {e}") from None
     cfg.repo = cfg.resolve(str(cfg.repo))  # type: ignore[assignment]
     if not (cfg.repo / ".git").exists():
         raise ConfigError(f"repo {cfg.repo} is not a git checkout")
