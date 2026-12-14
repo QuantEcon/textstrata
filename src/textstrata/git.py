@@ -31,6 +31,7 @@ PINNED: tuple[str, ...] = (
     "core.fsmonitor=false",           # never run a configured hook command
     "core.useReplaceRefs=true",
     "core.bigFileThreshold=512m",     # smaller makes numstat treat documents as binary
+    f"diff.orderFile={os.devnull}",   # a missing order file makes every diff fail
     "color.ui=never",
     "diff.algorithm=myers",           # also read by blame in newer git
     "diff.indentHeuristic=true",      # read by diff and blame
@@ -83,15 +84,22 @@ def _safe_directories() -> tuple[str, ...]:
 
     Neutralising user and system configuration would otherwise also drop this
     ownership gate; it decides only whether git agrees to read a repository,
-    never what the commands print.
+    never what the commands print. Git itself reads the entries, following
+    includes, and empty values (which reset the list) are kept in order, so
+    the forwarded settings grant exactly the trust git would.
     """
     out: list[str] = []
     for scope in ("--system", "--global"):
-        r = subprocess.run(["git", "config", scope, "--get-all", "safe.directory"],
+        r = subprocess.run(["git", "config", scope, "--includes", "--null", "--get-all", "safe.directory"],
                            cwd=os.path.abspath(os.sep), capture_output=True, check=False)
         if r.returncode == 0:
-            out += [v for v in r.stdout.decode("utf-8", errors="replace").split("\n") if v]
+            out += r.stdout.decode("utf-8", errors="replace").split("\0")[:-1]
     return tuple(out)
+
+
+def _trust() -> list[str]:
+    """`-c safe.directory=...` arguments, given to every git call so all see the repository alike."""
+    return [a for d in _safe_directories() for a in ("-c", f"safe.directory={d}")]
 
 
 @lru_cache(maxsize=64)
@@ -103,15 +111,15 @@ def _driver_pins(repo: str) -> tuple[str, ...]:
     `binary` attribute in `.git/info/attributes` is not configuration and is
     not neutralised here; it affects numstat's `adds`/`dels` only.)
     """
-    r = subprocess.run(["git", "config", "--name-only", "--get-regexp", r"^diff\..+\.binary$"],
+    r = subprocess.run(["git", *_trust(), "config", "--name-only", "--get-regexp", r"^diff\..+\.binary$"],
                        cwd=repo, env=_env(), capture_output=True, check=False)
     keys = r.stdout.decode("utf-8", errors="replace").split("\n") if r.returncode == 0 else []
     return tuple(sorted({f"{k}=false" for k in keys if k}))
 
 
 def run(repo: Path, *args: str) -> str:
-    cmd = ["git", "--no-pager"]
-    for kv in (*PINNED, *_driver_pins(str(repo)), *(f"safe.directory={d}" for d in _safe_directories())):
+    cmd = ["git", "--no-pager", *_trust()]
+    for kv in (*PINNED, *_driver_pins(str(repo))):
         cmd += ["-c", kv]
     r = subprocess.run([*cmd, *args], cwd=repo, env=_env(), capture_output=True, check=False)
     if r.returncode != 0:

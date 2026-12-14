@@ -3,6 +3,9 @@ import json
 import os
 import subprocess
 
+import pytest
+
+from textstrata import git as G
 from textstrata.config import Config
 from textstrata.scan import scan
 
@@ -57,7 +60,7 @@ HOSTILE = {
     "log.showRoot": "false", "log.showSignature": "true", "log.decorate": "full",
     "i18n.logOutputEncoding": "ISO-8859-1", "blame.markUnblamableLines": "true",
     "blame.markIgnoredLines": "true", "core.attributesFile": "/nonexistent",
-    "core.bigFileThreshold": "1", "log.follow": "true",
+    "core.bigFileThreshold": "1", "log.follow": "true", "diff.orderFile": "/nonexistent/order",
 }
 
 
@@ -125,3 +128,46 @@ def test_scan_ignores_git_configuration(tmp_path, monkeypatch):
     # the source log is not followed across the rename: only the rename is pending
     assert docs["lectures/b.md"]["source"]["pending_subjects"] == ["Source rename"]
 
+
+
+def test_safe_directory_forwarded_as_git_resolves_it(tmp_path, monkeypatch):
+    """Trust entries are read with includes, resets survive, and every git call gets them."""
+    system, user, inc = tmp_path / "system", tmp_path / "user", tmp_path / "included"
+    system.write_text("[safe]\n\tdirectory = *\n", encoding="utf-8")
+    user.write_text("[safe]\n\tdirectory =\n\tdirectory = /trusted\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(system))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user))
+    G.clear_caches()
+    try:
+        # an empty value resets the list, so `*` must not survive into the forwarded settings
+        assert G._safe_directories() == ("*", "", "/trusted")
+        inc.write_text("[safe]\n\tdirectory = /included\n", encoding="utf-8")
+        user.write_text(f"[include]\n\tpath = {inc}\n", encoding="utf-8")
+        monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+        G.clear_caches()
+        assert G._safe_directories() == ("/included",)
+        if os.geteuid() != 0:
+            pytest.skip("ownership checks need root to chown a repository")
+        repo = tmp_path / "repo"
+        build(repo)
+        git(repo, "config", "diff.hostile.binary", "true")
+        (repo / ".git" / "info" / "attributes").write_text("b.md diff=hostile\n", encoding="utf-8")
+        subprocess.run(["chown", "-R", "4242:4242", str(repo)], check=True)
+        # `*` then a reset: git refuses the foreign-owned repository, and so must the scan
+        system.write_text("[safe]\n\tdirectory = *\n", encoding="utf-8")
+        user.write_text("[safe]\n\tdirectory =\n\tdirectory = /trusted\n", encoding="utf-8")
+        monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(system))
+        G.clear_caches()
+        with pytest.raises(G.GitError, match="dubious ownership"):
+            G.head_sha(repo)
+        # trusted through an included file: readable, and the driver query sees the
+        # repository's configuration too, so its `binary` setting is pinned off
+        inc.write_text(f"[safe]\n\tdirectory = {repo}\n", encoding="utf-8")
+        user.write_text(f"[include]\n\tpath = {inc}\n", encoding="utf-8")
+        monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+        G.clear_caches()
+        assert G._driver_pins(str(repo)) == ("diff.hostile.binary=false",)
+        hist = G.file_history(repo, "lectures/b.md")
+        assert [(c.adds, c.dels) for c in hist][-1] == (3, 3)
+    finally:
+        G.clear_caches()
