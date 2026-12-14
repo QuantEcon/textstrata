@@ -108,6 +108,8 @@ def test_strata_sync_counts(repo, tmp_path):
     assert {r["sha"] for r in syncs} == {shas["sync"], sync2, sync3}
     # sync_commits counts the two-engine sync in both strata: 4 for 3 sync commits
     assert sum(s["sync_commits"] for s in strata.values()) == 4
+    # a stratum without sync commits has no sync rows either
+    assert all(s["sync_document_rows"] == 0 for s in strata.values() if not s["sync_commits"])
     # sync_document_rows is additive: it totals the ai-sync rows
     assert sum(s["sync_document_rows"] for s in strata.values()) == len(syncs) == 5
 
