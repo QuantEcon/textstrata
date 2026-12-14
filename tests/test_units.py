@@ -221,12 +221,14 @@ def test_code_patterns_from_config(tmp_path):
     root = Path(__file__).resolve().parent.parent / "configs" / "quantecon"
     for name in ("intro-zh-cn.yml", "python-zh-cn.yml", "programming-zh-cn.yml"):
         assert yaml.safe_load((root / name).read_text(encoding="utf-8"))["prose"]["code_patterns"] == QE_CODE
-    # the default is neutral: nothing Python-specific, markup and assignment still code-like
+    # the default is empty: with no patterns configured, no line is a code label
+    assert ProseConfig().code_patterns == []
     neutral = prose_han(ProseConfig().code_patterns)
-    assert categorise("ax.set_xlabel('time')", "ax.set_xlabel('时间')", neutral)[0] != "localise-code-label"
-    assert categorise("# Update wealth", "# 更新财富", neutral)[0] != "localise-code-label"
-    assert categorise("label = 'wealth'", "label = '财富'", neutral)[0] == "localise-code-label"
-    assert categorise("## Overview", "## 概述", neutral)[0] != "localise-code-label"
+    for old, new in (("ax.set_xlabel('time')", "ax.set_xlabel('时间')"), ("# Update wealth", "# 更新财富"),
+                     ("label = 'wealth'", "label = '财富'"), ("## Overview", "## 概述")):
+        assert categorise(old, new, neutral)[0] != "localise-code-label"
+    # a configured pattern brings the category back
+    assert categorise("label = 'wealth'", "label = '财富'", prose_han(["="]))[0] == "localise-code-label"
     # validated at load
     (tmp_path / ".git").mkdir()
     p = tmp_path / "c.yml"

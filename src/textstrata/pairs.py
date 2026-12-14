@@ -114,7 +114,7 @@ def fenced_lines(text: str) -> frozenset[int]:
 def is_codeish(line: str, prose: Prose, in_fence: bool = False) -> bool:
     """Whether an untranslated line looks like code or markup whose label could be localised.
 
-    The code patterns come from config (`prose.code_patterns`). A heading-shaped line is
+    The code patterns come from config (`prose.code_patterns`); with none, no line is. A heading-shaped line is
     exempt — it is prose structure — unless `in_fence` says it sits inside a fenced code
     block, where the patterns decide as for any other line.
     """

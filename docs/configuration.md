@@ -14,7 +14,7 @@ prose:
   # script_regex: "[...]"          # custom character class instead of `script`
   threshold: 0.05                  # script ratio that marks the translation moment
   # punctuation_map: {",": "，"}   # width normalisation; defaults to a Han map for script: Han
-  # code_patterns: ['^\s*`{3}', '^\s*(\}\}|\{\{)', '[=\[\]]']   # the default, see below
+  # code_patterns: []              # regexes marking a line as code; empty by default, see below
 baseline:
   strategy: script-jump            # script-jump | state-file (state-file needs machine.state_dir:
                                    # the moment is the first revision of the document's state file)
@@ -42,7 +42,7 @@ overrides: overrides/intro-zh-cn.yml   # per-commit tier overrides (reviewed dat
 
 ## Code-line patterns
 
-`prose.code_patterns` is a list of regular expressions, searched in a line; a pair whose old line has no target script, matches one of them, and whose new line has target script is categorised `localise-code-label` (a code label or comment being translated) rather than a prose edit. Before matching, a markdown heading of level 2 or more (at most three leading spaces) outside a fenced code block is exempt and inline links and images (`[text](url)`, not indexing such as `results[k](t)`) are removed, so headings and linked sentences stay prose edits; these two rules assume markdown documents. The default is markup-neutral — a code fence, a template brace, or any `=`, `[`, `]` — and contains nothing language-specific. **This default is narrower than the list used before it became configurable**: a config that does not set `prose.code_patterns` now gets fewer `localise-code-label` pairs (on lecture-intro.zh-cn, 80 → 54, with retranslation 376 → 393, terminology 1380 → 1384, fluency 1233 → 1238). A configuration for Python documents should copy the list below to keep its counts; the QuantEcon configurations use:
+`prose.code_patterns` is a list of regular expressions, searched in a line; a pair whose old line has no target script, matches one of them, and whose new line has target script is categorised `localise-code-label` (a code label or comment being translated) rather than a prose edit. Before matching, a markdown heading of level 2 or more (at most three leading spaces) outside a fenced code block is exempt and inline links and images (`[text](url)`, not indexing such as `results[k](t)`) are removed, so headings and linked sentences stay prose edits; these two rules assume markdown documents. The default is **empty**: the tool assumes nothing about a project's markup or language, so a config that does not set `prose.code_patterns` gets no `localise-code-label` pairs at all; they are categorised as prose edits instead (on lecture-intro.zh-cn, 80 → 0, with terminology 1380 → 1422, fluency 1233 → 1253, retranslation 376 → 394). **This is a change from the list that was built in before it became configurable.** A configuration for Python documents should copy the list below to keep its counts; the QuantEcon configurations use:
 
 ```yaml
 prose:
