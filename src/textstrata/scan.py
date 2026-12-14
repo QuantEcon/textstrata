@@ -87,21 +87,44 @@ def parse_state(text: str) -> dict[str, str]:
     return out
 
 
-def read_state(repo: Path, state_dir: str | None, doc: str) -> dict[str, str]:
+def state_file(repo: Path, state_dir: str, doc: str, hist: list[Commit] | None = None) -> str:
+    """The document's state file, `<state_dir>/<name>.yml`, as a repository-relative path.
+
+    The file under the document's current name wins whenever it exists (on disk or
+    in history). Otherwise the earlier names in the document's followed history are
+    tried, newest first, so a document renamed after its state file was written keeps
+    its record; with none found the current-name path is returned. Matching is by file
+    name, so documents that have shared a name share a record.
+    """
+    base = state_dir.rstrip("/") + "/"
+    names = [Path(doc).name]
+    for c in reversed(hist or []):
+        name = Path(c.path).name
+        if name not in names:
+            names.append(name)
+    for name in names:
+        path = base + name + ".yml"
+        if (repo / path).exists() or file_history(repo, path):
+            return path
+    return base + names[0] + ".yml"
+
+
+def read_state(repo: Path, state_dir: str | None, doc: str,
+               hist: list[Commit] | None = None) -> dict[str, str]:
     if not state_dir:
         return {}
-    p = repo / state_dir / (Path(doc).name + ".yml")
+    p = repo / state_file(repo, state_dir, doc, hist)
     if not p.exists():
         return {}
     return parse_state(p.read_text(encoding="utf-8"))
 
 
 def state_timeline(repo: Path, state_dir: str | None, doc: str,
-                   log=None) -> list[tuple[str, dict[str, str]]]:
+                   log=None, hist: list[Commit] | None = None) -> list[tuple[str, dict[str, str]]]:
     """(date, fields) for every revision of the document's state file, oldest first."""
     if not state_dir:
         return []
-    path = state_dir.rstrip("/") + "/" + Path(doc).name + ".yml"
+    path = state_file(repo, state_dir, doc, hist)
     where = f"{doc} (state file {path})"
     return [(c.date, parse_state(show(repo, c.sha, c.path, git_failed(log, where, c.sha) if log else None)))
             for c in file_history(repo, path)]
@@ -153,7 +176,7 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
 
 def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit],
                        log) -> tuple[str | None, str | None]:
-    state_path = cfg.machine.state_dir.rstrip("/") + "/" + Path(f).name + ".yml"  # type: ignore[union-attr]
+    state_path = state_file(repo, cfg.machine.state_dir, f, hist)  # type: ignore[arg-type]
     st_hist = file_history(repo, state_path)
     if not st_hist:
         print(f"  {f}: no state file at {state_path}; untranslated under state-file "
@@ -208,7 +231,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                    "engine_model": None, "engine_tool_version": None}
             if tier == "ai-sync":
                 if revs is None:
-                    revs = state_timeline(repo, cfg.machine.state_dir, f, log)
+                    revs = state_timeline(repo, cfg.machine.state_dir, f, log, hist)
                 if revs:
                     st = engine_version_at(revs, c.date)
                     row["engine_model"] = st.get("model")
@@ -376,7 +399,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         # staleness against the source repository
         src_repo = cfg.resolve(cfg.source.repo)
         if src_repo is not None:
-            st = read_state(repo, cfg.machine.state_dir, f)
+            st = read_state(repo, cfg.machine.state_dir, f, hist)
             d.source = {"source_sha": st.get("source-sha"), "model": st.get("model"),
                         "synced_at": st.get("synced-at"), "mode": st.get("mode"),
                         "tool_version": st.get("tool-version"), "pending_commits": None}
