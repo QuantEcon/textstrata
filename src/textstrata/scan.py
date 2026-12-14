@@ -332,10 +332,14 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         # per-commit diffs: prose churn, pairs, overwrites
         churn: Counter = Counter()
         char_churn: Counter = Counter()
+        # the document's path at each commit's parent: the path of the preceding commit in
+        # the followed history, which differs from the commit's own path when it renamed it
+        parent_path = {c.sha: (hist[i - 1].path if i else c.path) for i, c in enumerate(hist)}
         for c in post:
             tier = tier_of[(f, c.sha)]
+            old_path = parent_path[c.sha]
             try:
-                hunks = parse_hunks(diff_u0(repo, c.sha, c.path))
+                hunks = parse_hunks(diff_u0(repo, c.sha, c.path, old_path))
             except GitError as e:
                 # the commit's churn, pairs and overwrites are missing from the numbers: say so
                 git_failed(log, f, c.sha)(str(e))
@@ -362,7 +366,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if tier == "ai-sync":
                 # what did the machine replace? blame the deleted prose lines at the parent
                 try:
-                    parent_blame = {ln: sha for sha, ln, _t in blame_lines(repo, f"{c.sha}^", c.path)}
+                    parent_blame = {ln: sha for sha, ln, _t in blame_lines(repo, f"{c.sha}^", old_path)}
                 except GitError as e:
                     git_failed(log, f, c.sha)(str(e))
                     parent_blame = {}

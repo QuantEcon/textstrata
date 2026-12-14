@@ -80,6 +80,13 @@ The limit: documents that have shared a name share a record. Two documents with 
 folders share one; and only the current names of scanned documents are skipped, so a record filed under
 an earlier name by a document that no longer carries it, or that lies outside `files`, is still taken.
 
+A commit that renames a document is measured against the document's previous path — the path of the
+preceding commit in its followed history: its diff compares the old path at the parent with the new path
+at the commit, and a renaming sync's overwrites are blamed at the parent under the old path. Its churn,
+pairs and overwrites therefore count only the lines it changed, as for any other commit. A rename alone
+changes no prose, so a roster person's pure rename is not a human touch (it does not set
+`first_human_touch` or move `review_state`).
+
 A git call that fails during a scan is written to the scan log with the document and commit, so a gap
 in the numbers is visible, and the scan carries on. What is lost depends on the call:
 
