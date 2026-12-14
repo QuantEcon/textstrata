@@ -157,6 +157,12 @@ def head_sha(repo: Path) -> str:
     return run(repo, "rev-parse", "HEAD").strip()
 
 
+def git_version() -> str:
+    """`git --version`, recorded in run.json: blame and rename detection vary by version."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False)
+    return r.stdout.strip()
+
+
 def all_commits(repo: Path) -> list[str]:
     """Every commit reachable from HEAD, merges included."""
     return [s for s in run(repo, "rev-list", "HEAD").split("\n") if s]

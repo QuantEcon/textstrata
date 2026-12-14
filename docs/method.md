@@ -110,6 +110,23 @@ in the numbers is visible, and the scan carries on. What is lost depends on the 
   the syncs it would date read `unrecorded`;
 - a failed source-log range leaves `pending_commits` null (unknown), not zero.
 
+## The run record
+
+`run.json` records what the run depended on, so it can be reproduced: `head` (the scanned checkout),
+`source_head` (the source checkout's HEAD, `null` without one), and under `inputs` the sha256 of the
+config, roster and overrides files' contents (`config_sha256`, `roster_sha256`, `overrides_sha256`;
+`null` when the run had no such file) and `git_version` (blame and rename detection vary between git
+versions). Apart from `scanned_at`, nothing in it depends on when the scan ran.
+
+It also carries the corpus roll-ups of the per-document flow metrics, over translated documents:
+`prose_churn_by_tier` and `prose_char_churn_by_tier` (F1's numerators, summed), `machine_delivered_prose_lines`
+(F1's denominator: prose lines in each document's initial translation plus prose lines added by `ai-sync`
+commits after it — a line a sync rewrites counts as delivered again), `human_touched_documents` and
+`human_review_coverage_pct` (F6), and `median_days_to_first_human_touch` (F5, over touched documents,
+always a float; `null` when none is). A `source.repo` that is missing or not a git checkout gives a `null`
+`source_head` (and `null` `pending_commits` for every document) and a line in the scan log, not a
+failed scan. No per-person field is rolled up.
+
 ## The PR-API channel
 
 Squash merges hide in-PR human cleanup and closed-unmerged PRs carry review comments no commit records.
