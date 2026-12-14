@@ -29,6 +29,8 @@ Strategy `script-jump`: the first revision at which the document's ratio of targ
 
 Strategy `state-file`: the first revision of the document's per-document state file (`machine.state_dir/<name>.yml`, renames followed) marks the moment — the engine's own record that it created the translation, available in repositories that are engine-managed from the start. When the engine landed the document and its state file as adjacent single-file commits, the moment is the last document revision not after the state file's creation. A document with no state file is untranslated under this strategy, and the scan log says so.
 
+A commit is before or after the moment by its position in the document's followed history (`git log --follow --topo-order`, so no commit is listed before its parent whatever the committer clocks say), and "syncs since the last human touch" are counted the same way; author dates carry the author's UTC offset and are never compared as text. The first and last human touch are likewise the first and last in that order; an author date skewed before the translation moment counts as zero days to first touch. A commit outside that history (one blame reaches by another path, such as a merge) is placed by its author date, compared as an instant.
+
 Under both strategies, documents whose history defeats the rule (a discarded draft, a regenerated translation, a missing state file) take a per-document override in `baseline.overrides`.
 
 ## Prose-only measurement
@@ -77,9 +79,20 @@ pairs and overwrites therefore count only the lines it changed, as for any other
 changes no prose, so a roster person's pure rename is not a human touch (it does not set
 `first_human_touch` or move `review_state`).
 
-A git call that fails during a scan (`git show`, `git diff`, a blame at the parent, a source-log range)
-is written to the scan log with the document and commit, so a gap in the numbers is visible; the scan
-carries on without that commit's contribution.
+A git call that fails during a scan is written to the scan log with the document and commit, so a gap
+in the numbers is visible, and the scan carries on. What is lost depends on the call:
+
+- a failed `git diff` of a commit drops the commit's whole contribution to that document: prose churn,
+  line pairs and categories, and for a sync its overwrite evidence (its row in `commits.jsonl` stays,
+  with zero prose counts);
+- a failed blame at a sync's parent loses only the overwrite evidence: the sync's prose churn is already
+  counted, but the document is missing from that sync in `overwrites.json` and from its stratum's
+  overwrite counts;
+- a failed `git show` reads the file as empty: in the translation-moment search that commit is not taken
+  as the moment and the search moves on; at HEAD `lines_head` reads 0, and at HEAD or the translation
+  commit `similarity_initial_head` stays null; an unreadable state-file revision is an empty record, so
+  the syncs it would date read `unrecorded`;
+- a failed source-log range leaves `pending_commits` null (unknown), not zero.
 
 ## The PR-API channel
 
@@ -97,6 +110,7 @@ blended into blame; joins happen downstream on document path. Design of record: 
 - **Last-toucher blame** credits a whole line to whoever changed one character of it. Human shares are an upper bound at line granularity; churn is therefore also reported in changed characters (`chars_changed` per pair, `prose_chars_added`/`prose_chars_deleted` per commit, `prose_char_churn_by_tier` per document), where a one-character fix counts as one character. Counts come from `SequenceMatcher` opcodes over the paired lines' raw text; unpaired additions and deletions count the full line.
 - **Line pairing** inside rewritten paragraphs is heuristic (similarity-matched within a hunk). Category counts are indicative. Unpaired lines with no target-script content — code, maths, markup, metadata arriving or leaving — are categorised `code-or-markup`, not `addition`/`deletion`, so the omission taxonomy counts prose only.
 - **Identity** is resolved by e-mail and GitHub noreply handle only; display names are ignored. Unresolved authors fall to `ai-assisted` and should be reviewed in `commits.jsonl`.
+- **Git configuration** does not reach the artefacts: every git call runs with user and system configuration switched off and with colour, diff drivers and textconv, the diff algorithm, rename detection, blame's ignore-revs list path quoting, the big-file threshold, the diff order file and rename following fixed on the command line (`git.PINNED`), and `%aI` dates written with `+00:00` rather than `Z` for UTC whatever git's version, so a repository's own configuration cannot change the output either. Only the user's and system's `safe.directory` entries are carried over (read by git itself, includes followed and empty resets kept), because they decide whether git reads a repository at all, never what it prints. One residue: git reads attributes from the checkout, not from the scanned commit, so a `-diff` or `binary` attribute in `.git/info/attributes`, or in an untracked or locally modified working-tree `.gitattributes` (machine-local state, not configuration), still makes numstat report a document as binary, which zeroes `adds`/`dels` in `commits.jsonl`; prose metrics come from `-U0` diffs under `--text` and are unaffected.
 - **Pre-engine history** has no recorded engine version and lands in the `unrecorded` stratum; do not read its rates as the shipping engine's.
 
 ## Provenance of the method
