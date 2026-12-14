@@ -44,9 +44,6 @@ CODE_STRING = re.compile(r"""[(=\[{]\s*[rbfuRBFU]{0,2}(['"])(?:\\.|(?!\1)[^\\\n]
 LINK_MASK = "\ufffc"
 PUNCT_ONLY = re.compile(r"[\d\s.,，。%$()（）:：;；*#\-—>]*")
 
-CATEGORIES = ("terminology", "fluency", "retranslation", "addition", "deletion",
-              "punctuation-width", "code-or-markup", "localise-code-label")
-
 # mechanical bucket -> flywheel taxonomy
 CATEGORY_MAP = {
     "terminology": "terminology",

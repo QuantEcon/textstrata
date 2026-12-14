@@ -145,12 +145,7 @@ class Commit:
     adds: int = 0       # numstat for the followed path
     dels: int = 0
     path: str = ""      # path as of this commit (renames followed)
-    body: str = ""      # lazily filled
     trailers: dict[str, list[str]] = field(default_factory=dict)
-
-    @property
-    def sha7(self) -> str:
-        return self.sha[:7]
 
 
 def head_sha(repo: Path) -> str:
@@ -240,12 +235,12 @@ TRAILER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*?)[ \t]*$", re.MULTI
 
 
 def commit_meta(repo: Path, sha: str, trailer_keys: tuple[str, ...] = ("Co-authored-by",)) -> Commit:
-    """Author, date, subject, body and trailers (from git's trailer block) for any commit (cached).
+    """Author, date, subject and trailers (from git's trailer block) for any commit (cached).
 
     `trailer_keys` are declared to git as configured trailers (see `_meta_cached`).
     """
-    an, ae, date, subject, trailers, body = _meta_cached(str(repo), sha, tuple(trailer_keys))
-    c = Commit(sha=sha, author=an, email=ae, date=date, subject=subject, body=body)
+    an, ae, date, subject, trailers, _body = _meta_cached(str(repo), sha, tuple(trailer_keys))
+    c = Commit(sha=sha, author=an, email=ae, date=date, subject=subject)
     c.trailers = parse_trailers(trailers)
     return c
 
