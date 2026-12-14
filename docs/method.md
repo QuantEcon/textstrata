@@ -64,6 +64,29 @@ A sync with no state record — pre-engine history, or a document the engine doe
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
 
+A sync that touches several documents is stamped per document, from each document's own state file:
+`overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
+first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
+to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
+path, so two documents with one name in different folders share a record, and a renamed document is
+looked up under its current name only: if no state file carries that name (the engine kept the old one),
+all of the document's syncs read `unrecorded`, not only those after the rename.
+
+A git call that fails during a scan is written to the scan log with the document and commit, so a gap
+in the numbers is visible, and the scan carries on. What is lost depends on the call:
+
+- a failed `git diff` of a commit drops the commit's whole contribution to that document: prose churn,
+  line pairs and categories, and for a sync its overwrite evidence (its row in `commits.jsonl` stays,
+  with zero prose counts);
+- a failed blame at a sync's parent loses only the overwrite evidence: the sync's prose churn is already
+  counted, but the document is missing from that sync in `overwrites.json` and from its stratum's
+  overwrite counts;
+- a failed `git show` reads the file as empty: in the translation-moment search that commit is not taken
+  as the moment and the search moves on; at HEAD `lines_head` reads 0, and at HEAD or the translation
+  commit `similarity_initial_head` stays null; an unreadable state-file revision is an empty record, so
+  the syncs it would date read `unrecorded`;
+- a failed source-log range leaves `pending_commits` null (unknown), not zero.
+
 ## The PR-API channel
 
 Squash merges hide in-PR human cleanup and closed-unmerged PRs carry review comments no commit records.
