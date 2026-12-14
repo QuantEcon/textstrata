@@ -105,7 +105,8 @@ def _meta_cached(repo: str, sha: str, trailer_keys: tuple[str, ...]) -> tuple[st
     return an, ae, date, subject, trailers, body
 
 
-TRAILER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):\s*(.*?)\s*$", re.MULTILINE)
+# horizontal whitespace only: `\s` would carry an empty value across the newline into the next trailer
+TRAILER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
 def commit_meta(repo: Path, sha: str, trailer_keys: tuple[str, ...] = ("Co-authored-by",)) -> Commit:

@@ -52,6 +52,10 @@ def test_hunks_and_pairs():
 def test_trailers():
     t = parse_trailers("Body\n\nCo-authored-by: Humphrey Yang <39026988+HumphreyYang@users.noreply.github.com>\nAI-Assisted: Claude\n")
     assert t["co-authored-by"] and t["ai-assisted"] == ["Claude"]
+    # an empty trailer value does not swallow the next trailer
+    for empty in ("Reviewed-by: \n", "Reviewed-by:\n"):
+        t = parse_trailers(empty + "Assisted-by: Claude Code\n")
+        assert t == {"reviewed-by": [""], "assisted-by": ["Claude Code"]}
 
 
 def make_ctx(tmp_path, overrides=None):
