@@ -6,6 +6,7 @@ is, which tiers the roster roles map to — so the analysis modules stay generic
 """
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,26 @@ class ConfigError(ValueError):
     pass
 
 
+SHA_PREFIX = re.compile(r"[0-9a-f]{7,40}")
+
+
+def sha_prefix(value: Any, where: str) -> str:
+    """Validate a commit SHA prefix from YAML: a string of 7 to 40 hex digits.
+
+    An unquoted all-digit SHA reaches us as a number (`0123456` is read as the
+    octal 42798), and would silently never match, so it is an error.
+    """
+    if isinstance(value, (int, float)):
+        raise ConfigError(f"{where}: SHA {value!r} was read by YAML as a number; quote it "
+                          "(for example '0123456')")
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: SHA must be a string of hex digits, got {value!r}")
+    v = value.strip().lower()
+    if not SHA_PREFIX.fullmatch(v):
+        raise ConfigError(f"{where}: {value!r} is not a SHA prefix of 7 to 40 hex digits")
+    return v
+
+
 @dataclass
 class ProseConfig:
     strategy: str = "script"            # script | source-diff (planned)
@@ -46,6 +67,9 @@ class ProseConfig:
     script_regex: str | None = None     # overrides `script`
     threshold: float = 0.05             # ratio that marks the translation moment
     punctuation_map: dict[str, str] = field(default_factory=dict)
+    # regexes (searched) marking an untranslated line as code whose label may be localised;
+    # empty by default: the tool assumes nothing about a project's markup or language
+    code_patterns: list[str] = field(default_factory=list)
 
     def pattern(self) -> re.Pattern[str]:
         if self.script_regex:
@@ -73,6 +97,8 @@ class MachineConfig:
 class DisclosureConfig:
     trailers: list[str] = field(default_factory=lambda: ["AI-Assisted"])
     authors: list[str] = field(default_factory=lambda: [r"copilot-swe-agent"])   # AI agents
+    coauthors: list[str] = field(default_factory=list)   # regexes on a Co-authored-by address
+    negatives: list[str] = field(default_factory=lambda: ["none"])   # trailer values that disclose nothing
 
 
 @dataclass
@@ -114,6 +140,7 @@ class Config:
     pr_channel: PrChannelConfig = field(default_factory=PrChannelConfig)
     overrides_file: str | None = None   # per-commit tier overrides (sha prefix -> tier)
     base_dir: Path = field(default_factory=Path)
+    path: Path | None = None            # the config file itself, when loaded from one
 
     def resolve(self, p: str | None) -> Path | None:
         if p is None:
@@ -147,11 +174,24 @@ def load_config(path: str | Path) -> Config:
     prose = _sub(ProseConfig, raw.get("prose"), "prose")
     if prose.strategy == "script" and not prose.punctuation_map and prose.script == "Han":
         prose.punctuation_map = dict(HAN_PUNCT_MAP)
+    if prose.code_patterns is None:     # `code_patterns:` with every entry commented out
+        prose.code_patterns = []
+    if not isinstance(prose.code_patterns, list) or not all(isinstance(x, str) for x in prose.code_patterns):
+        raise ConfigError("prose.code_patterns must be a list of regex strings")
+    for pat in prose.code_patterns:
+        try:
+            re.compile(pat)
+        except re.error as e:
+            raise ConfigError(f"prose.code_patterns: bad regex {pat!r}: {e}") from None
     if prose.strategy not in ("script", "source-diff"):
         raise ConfigError(f"prose.strategy must be script or source-diff, got {prose.strategy!r}")
     if prose.strategy == "source-diff":
         raise ConfigError("prose.strategy source-diff is planned but not implemented (Stage 2)")
     baseline = _sub(BaselineConfig, raw.get("baseline"), "baseline")
+    if not isinstance(baseline.overrides, dict):
+        raise ConfigError("baseline.overrides must be a mapping of document -> SHA prefix")
+    baseline.overrides = {str(doc): sha_prefix(sha, f"baseline.overrides.{doc}")
+                          for doc, sha in baseline.overrides.items()}
     if baseline.strategy not in ("script-jump", "state-file"):
         raise ConfigError(f"baseline.strategy must be script-jump or state-file, got {baseline.strategy!r}")
     machine = _sub(MachineConfig, raw.get("machine"), "machine")
@@ -171,7 +211,17 @@ def load_config(path: str | Path) -> Config:
         pr_channel=_sub(PrChannelConfig, raw.get("pr_channel"), "pr_channel"),
         overrides_file=raw.get("overrides"),
         base_dir=path.parent,
+        path=path,
     )
+    for key in ("trailers", "authors", "coauthors", "negatives"):
+        val = getattr(cfg.disclosure, key)
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            raise ConfigError(f"disclosure.{key} must be a list of strings")
+    for pat in (*cfg.disclosure.authors, *cfg.disclosure.coauthors):
+        try:
+            re.compile(pat)
+        except re.error as e:
+            raise ConfigError(f"disclosure: bad regex {pat!r}: {e}") from None
     cfg.repo = cfg.resolve(str(cfg.repo))  # type: ignore[assignment]
     if not (cfg.repo / ".git").exists():
         raise ConfigError(f"repo {cfg.repo} is not a git checkout")
@@ -186,12 +236,29 @@ def load_overrides(cfg: Config) -> dict[str, str]:
     p = cfg.resolve(cfg.overrides_file)
     if p is None:
         return {}
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    entries = raw.get("overrides", raw) if isinstance(raw, dict) else {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if raw is None:   # an empty file; `[]`, `false` or `0` are errors, not "no overrides"
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{p}: must be a mapping of SHA prefix -> tier (optionally under `overrides:`)")
+    entries = raw.get("overrides", raw)
+    if entries is None:   # `overrides:` with every entry commented out
+        entries = {}
+    if not isinstance(entries, dict):
+        raise ConfigError(f"{p}: `overrides` must be a mapping of SHA prefix -> tier")
     out: dict[str, str] = {}
     for sha, val in entries.items():
-        tier = val["tier"] if isinstance(val, dict) else val
+        prefix = sha_prefix(sha, f"{p}: override key")
+        tier = val.get("tier") if isinstance(val, dict) else val
         if tier not in TIERS:
-            raise ConfigError(f"override {sha}: unknown tier {tier!r}")
-        out[str(sha)] = tier
+            raise ConfigError(f"{p}: override {prefix}: unknown tier {tier!r}")
+        if prefix in out:
+            raise ConfigError(f"{p}: override {prefix} is listed twice")
+        out[prefix] = tier
+    # nested prefixes would both match one commit and only the first would ever apply
+    keys = sorted(out)
+    for a, b in itertools.pairwise(keys):
+        if b.startswith(a):
+            raise ConfigError(f"{p}: override {a} is a prefix of override {b}; both would match "
+                              "the same commits and only one could apply — keep one")
     return out
