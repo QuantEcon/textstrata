@@ -217,3 +217,150 @@ def test_heading_comment_in_code_cell(tmp_path):
     assert cats[3] not in ("localise-code-label", "code-or-markup")
     assert {p["before"]: p["category"] for p in pairs if p["sha"] == unfence[:8]}["## Old comment"] \
         == "localise-code-label"
+
+
+def test_trailers_from_git_and_coauthor_credit(tmp_path):
+    from textstrata.git import commit_meta
+    repo = tmp_path / "repo"
+    (repo / "lectures").mkdir(parents=True)
+    git(repo, "init", "-q")
+    doc = repo / "lectures" / "a.md"
+    doc.write_text("# 讲座\n\n机器翻译的第一稿。\n", encoding="utf-8")
+    commit(repo, "Translate", "2026-01-01T00:00:00Z")
+    # a body line shaped like a trailer is not a trailer; the final block is
+    doc.write_text("# 讲座\n\n人工修订的第一稿。\n", encoding="utf-8")
+    msg = ("Edit a.md\n\nNote: see below\nAI-Assisted: maybe\n\nmore prose here.\n\n"
+           "Co-authored-by: Tr <tr@example.org>\nAssisted-by: none\n")
+    sha = commit(repo, msg, "2026-02-01T00:00:00Z")
+    t = commit_meta(repo, sha).trailers
+    assert t == {"co-authored-by": ["Tr <tr@example.org>"], "assisted-by": ["none"]}
+    # the scan credits the roster co-author's id in human_ids, not the committer's name
+    roster = tmp_path / "roster.yml"
+    roster.write_text("people:\n  - {id: tr, role: translator, emails: [tr@example.org]}\n", encoding="utf-8")
+    cfg = Config(name="t", repo=repo, base_dir=repo)
+    cfg.people.roster = str(roster)
+    cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    with open(os.devnull, "w") as devnull:
+        scan(cfg, tmp_path / "out", log=devnull)
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").open(encoding="utf-8")]
+    assert {r["sha"]: r["tier"] for r in rows}[sha] == "human-translator"
+    docs = json.loads((tmp_path / "out" / "documents.json").read_text(encoding="utf-8"))
+    assert docs["lectures/a.md"]["human_ids"] == ["tr"]
+
+
+def test_mixed_final_paragraph_trailers(tmp_path):
+    """A final paragraph mixing a read trailer with free text still yields the trailer."""
+    from textstrata.git import commit_meta
+    from textstrata.roster import Person, Roster
+    from textstrata.tiers import TierContext
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    cfg = Config(name="t", repo=repo, base_dir=repo)
+    cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    cfg.disclosure.coauthors = [r"^noreply@anthropic\.com$"]
+    roster = Roster()
+    r = Person(id="r", role="editor", emails=["r@uni.edu"])
+    roster.people, roster.by_email, roster.by_handle = [r], {"r@uni.edu": r}, {"r": r}
+    ctx = TierContext(cfg, roster)
+
+    def tier(msg, author):
+        (repo / "f.txt").write_text(msg, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", f"--author={author}", "-m", msg, date="2026-01-01T00:00:00Z")
+        c = commit_meta(repo, git(repo, "rev-parse", "HEAD"), ctx.trailer_keys)
+        return ctx.classify(c, None, False), c
+
+    roster_author, other = "R <r@uni.edu>", "M <m@example.org>"
+    # disclosure followed by free text: still disclosed
+    t, c = tier("Edit\n\nAssisted-by: Claude Code\nReviewed with Jane in the meeting.\n", roster_author)
+    assert t == "ai-assisted" and c.trailers == {"assisted-by": ["Claude Code"]}
+    # AI co-author followed by a "See URL" line: still an AI co-author
+    t, _ = tier("Edit\n\nCo-authored-by: Claude <noreply@anthropic.com>\nSee https://github.com/x/y/pull/3\n",
+                roster_author)
+    assert t == "ai-assisted"
+    # non-roster author with a roster co-author and free text: the co-author is credited
+    t, _ = tier("Edit\n\nCo-authored-by: R <r@uni.edu>\nSuggestions from the review meeting.\n", other)
+    assert t == "human-editor"
+    # a co-author line in a middle paragraph (a squash body) is not a trailer
+    t, c = tier("Squash\n\n* fix terms\n\nCo-authored-by: R <r@uni.edu>\n\n* tidy\n", other)
+    assert c.trailers == {} and t == "ai-assisted"
+
+
+def test_unmatched_overrides_in_scan_log(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  deadbee: seed\n  '{shas['edit'][:7]}': human-editor\n", encoding="utf-8")
+    cfg = make_cfg(repo, overrides={"lectures/c.md": "0000000"})
+    cfg.overrides_file = str(ov)
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    text = log.read_text(encoding="utf-8")
+    assert "override deadbee matches no commit" in text
+    assert "lectures/c.md: baseline override 0000000 matches no commit" in text
+    assert shas["edit"][:7] not in text
+
+
+def test_ambiguous_override_ignored_in_scan(engine_repo, tmp_path, monkeypatch):
+    """A prefix shared with any other reachable commit decides nothing, and the log says so."""
+    import textstrata.scan as scan_mod
+    repo, shas = engine_repo
+    prefix = shas["edit"][:7]
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  '{prefix}': human-editor\n", encoding="utf-8")
+
+    def tier_and_log(out):
+        cfg = make_cfg(repo)
+        cfg.overrides_file = str(ov)
+        log = tmp_path / f"{out}.txt"
+        with log.open("w", encoding="utf-8") as fh:
+            scan(cfg, tmp_path / out, log=fh)
+        rows = [json.loads(ln) for ln in (tmp_path / out / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+        return next(r["tier"] for r in rows if r["sha"] == shas["edit"]), log.read_text(encoding="utf-8")
+
+    tier, text = tier_and_log("plain")
+    assert tier == "human-editor" and prefix not in text
+    # a second reachable commit behind the same prefix (one no followed history contains,
+    # as a merge would be): colliding SHAs cannot be made to order, so it is supplied
+    twin = prefix + "0" * 33
+    real = scan_mod.all_commits
+    monkeypatch.setattr(scan_mod, "all_commits", lambda r: [*real(r), twin])
+    tier, text = tier_and_log("ambiguous")
+    assert tier != "human-editor"
+    assert f"override {prefix} matches 2 commits" in text and "is ignored" in text
+
+
+def test_history_not_walked_without_overrides(engine_repo, tmp_path, monkeypatch):
+    """Ambiguity needs every reachable commit only when there are per-commit overrides."""
+    import textstrata.scan as scan_mod
+    repo, _shas = engine_repo
+
+    def refuse(_repo):
+        raise AssertionError("all_commits walked without per-commit overrides")
+
+    monkeypatch.setattr(scan_mod, "all_commits", refuse)
+    with open(os.devnull, "w") as devnull:
+        scan(make_cfg(repo), tmp_path / "out", log=devnull)
+
+
+def test_baseline_override_outside_files_logged(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    cfg = make_cfg(repo, overrides={"lectures/typo.md": shas["init"][:7]})
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    assert "lectures/typo.md: baseline override for a document not in `files`" in log.read_text(encoding="utf-8")
+
+
+def test_cli_reports_bad_overrides_file(engine_repo, tmp_path, capsys):
+    from textstrata.cli import main
+    repo, _shas = engine_repo
+    (tmp_path / "ov.yml").write_text("overrides:\n  0123456: seed\n", encoding="utf-8")
+    cfg = tmp_path / "c.yml"
+    cfg.write_text(f"name: t\nrepo: {repo}\noverrides: ov.yml\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["scan", "-q", str(cfg), "-o", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config error: ") and "quote it" in err
+    assert not out.exists()   # nothing written
