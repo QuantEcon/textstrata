@@ -1,7 +1,7 @@
 import pytest
 
 from textstrata.config import Config, ConfigError, ProseConfig, load_config
-from textstrata.git import Commit, parse_trailers
+from textstrata.git import Commit, iso_date, parse_trailers
 from textstrata.pairs import categorise, changed_chars, line_pairs, parse_hunks
 from textstrata.prose import Prose
 from textstrata.roster import Person, Roster
@@ -30,7 +30,9 @@ def test_categorise():
     p = prose_han()
     assert categorise("这些代理人都居住在一个单位正方形上。", "这些个体都居住在一个单位正方形上。", p)[0] == "terminology"
     assert categorise("首先解释增长事实是主要目的.", "首先解释增长事实是主要目的。", p)[0] == "punctuation-width"
-    assert categorise("路径 = np.empty((4, length))", "paths = np.empty((4, length))", p)[0] == "fluency" or True
+    # a short replacement in an otherwise unchanged line is word choice by the string
+    # rule, even when it turns a localised code label back into English
+    assert categorise("路径 = np.empty((4, length))", "paths = np.empty((4, length))", p)[0] == "terminology"
     assert categorise("x = 1", "x = 2", p)[0] == "code-or-markup"
     assert categorise("ax.set_xlabel('time')", "ax.set_xlabel('时间')", p)[0] == "localise-code-label"
     assert categorise("完全不同的一句话，没有任何重叠。", "这里讨论价格水平如何决定。", p)[0] == "retranslation"
@@ -57,6 +59,10 @@ def test_hunks_and_pairs():
 def test_trailers():
     t = parse_trailers("Body\n\nCo-authored-by: Humphrey Yang <39026988+HumphreyYang@users.noreply.github.com>\nAI-Assisted: Claude\n")
     assert t["co-authored-by"] and t["ai-assisted"] == ["Claude"]
+    # an empty trailer value does not swallow the next trailer
+    for empty in ("Reviewed-by: \n", "Reviewed-by:\n"):
+        t = parse_trailers(empty + "Assisted-by: Claude Code\n")
+        assert t == {"reviewed-by": [""], "assisted-by": ["Claude Code"]}
 
 
 def make_ctx(tmp_path, overrides=None):
@@ -191,3 +197,139 @@ def test_link_masking_edge_cases():
     # link-shaped text inside a string literal in code is string content, not a link
     assert categorise("print('[a](b)')", "print('[甲](b)')", p)[0] == "localise-code-label"
     assert categorise('print(f"[x](y)")', 'print(f"[甲](y)")', p)[0] == "localise-code-label"
+
+
+def test_ai_disclosure_precedence(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
+    ctx.cfg.disclosure.coauthors = [r"^noreply@anthropic\.com$"]
+    ctx = TierContext(ctx.cfg, ctx.roster, {})
+    T = "f" * 40
+    ai = "Claude <noreply@anthropic.com>"
+    # an AI co-author on a roster author's commit: rule 3 outranks rules 4–5
+    assert ctx.classify(c("1" * 40, "Ed", "ed@example.org", trailers={"co-authored-by": [ai]}), T, False) == "ai-assisted"
+    # matched on the address, never the display name
+    assert ctx.classify(c("2" * 40, "Ed", "ed@example.org",
+                          trailers={"co-authored-by": ["noreply@anthropic.com <tr@example.org>"]}), T, False) == "human-editor"
+    # Assisted-by: <tool> discloses; Assisted-by: none (any case) does not
+    assert ctx.classify(c("3" * 40, "Ed", "ed@example.org", trailers={"assisted-by": ["Claude Code"]}), T, False) == "ai-assisted"
+    assert ctx.classify(c("4" * 40, "Ed", "ed@example.org", trailers={"assisted-by": ["None"]}), T, False) == "human-editor"
+    assert ctx.classify(c("5" * 40, "Tr", "tr@example.org", trailers={"assisted-by": ["none"]}), T, False) == "human-translator"
+    # a roster co-author still credits a non-roster commit, and is the credited person
+    k = c("6" * 40, "mmcky", "m@example.org", trailers={"co-authored-by": ["Tr <tr@example.org>"]})
+    assert ctx.classify(k, T, False) == "human-translator"
+    assert ctx.credited_person(k).id == "tr"
+
+
+def test_disclosure_lists_validated(tmp_path):
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\ndisclosure: {{coauthors: ['(unclosed']}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="bad regex"):
+        load_config(p)
+    p.write_text(f"name: t\nrepo: {tmp_path}\ndisclosure: {{coauthors: noreply}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="list of strings"):
+        load_config(p)
+
+
+def test_trailer_address():
+    from textstrata.roster import trailer_address
+    assert trailer_address("Claude <noreply@anthropic.com>") == ("email", "noreply@anthropic.com")
+    # the address is found wherever it sits, the display name is never returned
+    assert trailer_address("Claude Code Bot <noreply@anthropic.com> (via web)") == ("email", "noreply@anthropic.com")
+    assert trailer_address("@HumphreyYang") == ("handle", "HumphreyYang")
+    assert trailer_address("Claude Code Bot") == ("none", "")
+    ctx_cfg = Config(name="t", repo=None, base_dir=None)  # type: ignore[arg-type]
+    ctx_cfg.disclosure.coauthors = [r"noreply@anthropic\.com", "Claude"]
+    ctx = TierContext(ctx_cfg, Roster())
+    assert ctx.is_ai_coauthor("Claude Code Bot <noreply@anthropic.com> (via web)")
+    # an unanchored pattern is still never matched against a display name
+    assert not ctx.is_ai_coauthor("Claude Code Bot <someone@example.org>")
+    assert not ctx.is_ai_coauthor("Claude Code Bot")
+
+
+def test_sha_overrides_validated(tmp_path):
+    from textstrata.config import load_overrides
+    (tmp_path / ".git").mkdir()
+
+    def cfg_with(baseline_sha):
+        p = tmp_path / "c.yml"
+        p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline:\n  overrides:\n"
+                     f"    lectures/a.md: {baseline_sha}\noverrides: ov.yml\n", encoding="utf-8")
+        return p
+
+    # an all-digit baseline value: unquoted it is a number (an error), quoted it is fine
+    with pytest.raises(ConfigError, match="read by YAML as a number; quote it"):
+        load_config(cfg_with("1234567"))
+    assert load_config(cfg_with("'1234567'")).baseline.overrides == {"lectures/a.md": "1234567"}
+    for bad, msg in (("abc12", "7 to 40 hex"), ("'cd9808g'", "7 to 40 hex")):
+        with pytest.raises(ConfigError, match=msg):
+            load_config(cfg_with(bad))
+    cfg = load_config(cfg_with("CD9808C"))
+    assert cfg.baseline.overrides == {"lectures/a.md": "cd9808c"}
+    # per-commit keys: unquoted 0123456 is YAML's octal 42798
+    ov = tmp_path / "ov.yml"
+    ov.write_text("overrides:\n  0123456: seed\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="42798 was read by YAML as a number; quote it"):
+        load_overrides(cfg)
+    ov.write_text("overrides:\n  '0123456': seed\n  8b97f8a: {tier: seed, note: x}\n", encoding="utf-8")
+    assert load_overrides(cfg) == {"0123456": "seed", "8b97f8a": "seed"}
+    ov.write_text("overrides:\n  8b97f8: seed\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="7 to 40 hex"):
+        load_overrides(cfg)
+
+
+def test_override_report(tmp_path):
+    ctx = make_ctx(tmp_path, {"abcdef1": "seed", "1234567": "seed", "fedcba9": "seed", "7777777": "seed"})
+    T = "f" * 40
+    # one commit in two documents' histories is one match
+    for _ in range(2):
+        ctx.classify(c("abcdef1" + "0" * 33), T, False)
+    # two distinct commits behind one prefix: reported, and the override decides neither,
+    # whichever is classified first
+    ctx.know_commits(["1234567" + "0" * 33, "1234567" + "1" * 33])
+    assert ctx.classify(c("1234567" + "0" * 33), T, False) != "seed"
+    assert ctx.classify(c("1234567" + "1" * 33), T, False) != "seed"
+    # an override on a machine commit cannot apply
+    ctx.classify(c("fedcba9" + "0" * 33, subject="[translation-sync] x"), T, False)
+    report = ctx.override_report()
+    assert not any("abcdef1" in ln for ln in report)
+    assert any(ln.startswith("override 1234567 matches 2 commits") and "is ignored" in ln for ln in report)
+    assert ctx.classify(c("abcdef1" + "0" * 33), T, False) == "seed"  # an unambiguous one still applies
+    assert any(ln.startswith("override fedcba9 not applied") and "ai-sync" in ln for ln in report)
+    assert "override 7777777 matches no commit in the scanned histories" in report
+
+
+def test_overrides_file_shapes(tmp_path):
+    from textstrata.config import load_overrides
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\noverrides: ov.yml\n", encoding="utf-8")
+    cfg = load_config(p)
+    ov = tmp_path / "ov.yml"
+    # every entry commented out: no overrides, not a crash
+    ov.write_text("overrides:\n  # 8b97f8a: seed\n", encoding="utf-8")
+    assert load_overrides(cfg) == {}
+    ov.write_text("", encoding="utf-8")
+    assert load_overrides(cfg) == {}
+    ov.write_text("overrides: [8b97f8a]\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="must be a mapping"):
+        load_overrides(cfg)
+    # malformed but falsy values are errors too, not a silently empty overrides file
+    for text in ("overrides: []\n", "overrides: false\n", "overrides: 0\n", "[]\n", "false\n", "0\n"):
+        ov.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError, match="must be a mapping"):
+            load_overrides(cfg)
+    # nested prefixes would match one commit and only one could apply
+    ov.write_text("overrides:\n  fbe627f: seed\n  fbe627f72: human-editor\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="fbe627f is a prefix of override fbe627f72"):
+        load_overrides(cfg)
+
+
+def test_iso_date_normalises_utc():
+    from datetime import datetime
+    # newer git writes `Z`, older `+00:00`: artefacts always carry `+00:00`
+    assert iso_date("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-01-01T00:00:00+00:00") == "2026-01-01T00:00:00+00:00"
+    assert iso_date("2026-08-04T19:51:17+10:00") == "2026-08-04T19:51:17+10:00"
+    assert datetime.fromisoformat(iso_date("2026-01-01T00:00:00Z")) == datetime.fromisoformat("2026-01-01T00:00:00+00:00")
