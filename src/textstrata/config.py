@@ -151,6 +151,8 @@ def load_config(path: str | Path) -> Config:
     prose = _sub(ProseConfig, raw.get("prose"), "prose")
     if prose.strategy == "script" and not prose.punctuation_map and prose.script == "Han":
         prose.punctuation_map = dict(HAN_PUNCT_MAP)
+    if prose.code_patterns is None:     # `code_patterns:` with every entry commented out
+        prose.code_patterns = []
     if not isinstance(prose.code_patterns, list) or not all(isinstance(x, str) for x in prose.code_patterns):
         raise ConfigError("prose.code_patterns must be a list of regex strings")
     for pat in prose.code_patterns:
