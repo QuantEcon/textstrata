@@ -243,3 +243,82 @@ def test_mixed_final_paragraph_trailers(tmp_path):
     # a co-author line in a middle paragraph (a squash body) is not a trailer
     t, c = tier("Squash\n\n* fix terms\n\nCo-authored-by: R <r@uni.edu>\n\n* tidy\n", other)
     assert c.trailers == {} and t == "ai-assisted"
+
+
+def test_unmatched_overrides_in_scan_log(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  deadbee: seed\n  '{shas['edit'][:7]}': human-editor\n", encoding="utf-8")
+    cfg = make_cfg(repo, overrides={"lectures/c.md": "0000000"})
+    cfg.overrides_file = str(ov)
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    text = log.read_text(encoding="utf-8")
+    assert "override deadbee matches no commit" in text
+    assert "lectures/c.md: baseline override 0000000 matches no commit" in text
+    assert shas["edit"][:7] not in text
+
+
+def test_ambiguous_override_ignored_in_scan(engine_repo, tmp_path, monkeypatch):
+    """A prefix shared with any other reachable commit decides nothing, and the log says so."""
+    import textstrata.scan as scan_mod
+    repo, shas = engine_repo
+    prefix = shas["edit"][:7]
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  '{prefix}': human-editor\n", encoding="utf-8")
+
+    def tier_and_log(out):
+        cfg = make_cfg(repo)
+        cfg.overrides_file = str(ov)
+        log = tmp_path / f"{out}.txt"
+        with log.open("w", encoding="utf-8") as fh:
+            scan(cfg, tmp_path / out, log=fh)
+        rows = [json.loads(ln) for ln in (tmp_path / out / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+        return next(r["tier"] for r in rows if r["sha"] == shas["edit"]), log.read_text(encoding="utf-8")
+
+    tier, text = tier_and_log("plain")
+    assert tier == "human-editor" and prefix not in text
+    # a second reachable commit behind the same prefix (one no followed history contains,
+    # as a merge would be): colliding SHAs cannot be made to order, so it is supplied
+    twin = prefix + "0" * 33
+    real = scan_mod.all_commits
+    monkeypatch.setattr(scan_mod, "all_commits", lambda r: [*real(r), twin])
+    tier, text = tier_and_log("ambiguous")
+    assert tier != "human-editor"
+    assert f"override {prefix} matches 2 commits" in text and "is ignored" in text
+
+
+def test_history_not_walked_without_overrides(engine_repo, tmp_path, monkeypatch):
+    """Ambiguity needs every reachable commit only when there are per-commit overrides."""
+    import textstrata.scan as scan_mod
+    repo, _shas = engine_repo
+
+    def refuse(_repo):
+        raise AssertionError("all_commits walked without per-commit overrides")
+
+    monkeypatch.setattr(scan_mod, "all_commits", refuse)
+    with open(os.devnull, "w") as devnull:
+        scan(make_cfg(repo), tmp_path / "out", log=devnull)
+
+
+def test_baseline_override_outside_files_logged(engine_repo, tmp_path):
+    repo, shas = engine_repo
+    cfg = make_cfg(repo, overrides={"lectures/typo.md": shas["init"][:7]})
+    log = tmp_path / "log.txt"
+    with log.open("w", encoding="utf-8") as fh:
+        scan(cfg, tmp_path / "out", log=fh)
+    assert "lectures/typo.md: baseline override for a document not in `files`" in log.read_text(encoding="utf-8")
+
+
+def test_cli_reports_bad_overrides_file(engine_repo, tmp_path, capsys):
+    from textstrata.cli import main
+    repo, _shas = engine_repo
+    (tmp_path / "ov.yml").write_text("overrides:\n  0123456: seed\n", encoding="utf-8")
+    cfg = tmp_path / "c.yml"
+    cfg.write_text(f"name: t\nrepo: {repo}\noverrides: ov.yml\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["scan", "-q", str(cfg), "-o", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config error: ") and "quote it" in err
+    assert not out.exists()   # nothing written
