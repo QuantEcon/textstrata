@@ -25,6 +25,9 @@ HEADING = re.compile(r"^ {0,3}#{2,6}\s")
 # A CommonMark code fence: up to three spaces, then three or more backticks or tildes.
 # A backtick fence's info string may not contain a backtick.
 FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+# An opener may also follow a single list marker on the same line (`- ```python`,
+# `1. ~~~`); the block then belongs to the list item, at the item's content indent.
+FENCE_OPEN = re.compile(r"^ {0,3}((?:[-*+]|\d{1,9}[.)]) {1,4})?(`{3,}(?=[^`]*$)|~{3,})")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
 # right after an identifier character, `]` or `)` is indexing (`results[k](t)`), not a link.
 MD_LINK = re.compile(r"(?<![A-Za-z0-9_\])])!?\[[^\]\n]*\]\([^)\n]*\)")
@@ -74,23 +77,35 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
 def fenced_lines(text: str) -> frozenset[int]:
     """1-based numbers of the lines inside fenced code blocks (delimiters excluded).
 
-    CommonMark fences at the top level: an opener of three or more backticks or tildes
-    (up to three leading spaces) is closed by a fence of the same character, at least
-    as long, with nothing after it but whitespace; an unclosed fence runs to the end of
-    the text. Fences nested in list items or block quotes, and indented code blocks,
-    are not recognised.
+    Lines are counted as git counts them, on `\\n` only (a trailing `\\r` is ignored).
+    CommonMark fences: an opener of three or more backticks or tildes, with up to three
+    leading spaces, is closed by a fence of the same character, at least as long, with
+    nothing after it but whitespace; an unclosed fence runs to the end of the text. An
+    opener directly after one list marker (`-`, `*`, `+`, `1.`, `1)`) opens a block in
+    that list item: its closer sits at the item's content indent (plus up to three
+    spaces), and a non-blank line indented less than that ends the item and the block.
+    Fences in block quotes, fences opened on their own line deeper than three spaces
+    (nested list items), and indented code blocks are not recognised.
     """
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()       # the newline ending the last line starts no new line
     inside: list[int] = []
-    opener = ""
-    for i, line in enumerate(text.splitlines(), start=1):
-        m = FENCE.match(line)
+    opener, base = "", 0   # open fence's run of backticks or tildes; its content indent
+    for i, raw in enumerate(lines, start=1):
+        line = raw.rstrip("\r")
+        if opener and base and line.strip() and len(line) - len(line.lstrip(" ")) < base:
+            opener, base = "", 0   # the list item ended, and its fence with it
         if not opener:
+            m = FENCE_OPEN.match(line)
             if m:
-                opener = m.group(1)
+                opener = m.group(2)
+                base = m.start(2) if m.group(1) else 0
             continue
+        m = FENCE.match(line[base:])
         if (m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener)
-                and not line[m.end():].strip()):
-            opener = ""
+                and not line[base + m.end():].strip()):
+            opener, base = "", 0
             continue
         inside.append(i)
     return frozenset(inside)

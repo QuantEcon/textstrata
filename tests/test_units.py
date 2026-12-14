@@ -168,6 +168,34 @@ def test_fenced_lines():
     assert fenced_lines("\n".join(lines)) == {3, 4, 5, 9, 10, 15, 16}
     assert fenced_lines("``` a`b\n## not code\n") == frozenset()  # a backtick info string may not hold `
     assert fenced_lines("") == frozenset()
+    # lines are counted on `\n` only, as git counts them: a U+2028 or form feed inside a
+    # line does not shift the numbers, and a CRLF file reads like an LF one
+    for odd in ("\u2028", "\x0c", "\x85"):
+        assert fenced_lines(f"甲{odd}乙\n```\n## c\n```\n## h\n") == {3}
+    assert fenced_lines("```\r\n## c\r\n```\r\n## h\r\n") == {2}
+
+
+def test_fenced_lines_in_list_items():
+    # an opener right after a list marker opens a block in that item; its closer sits at
+    # the item's content indent, and a heading after the block is still outside
+    doc = "# 讲座丁\n\n这是机器翻译的第一稿。\n\n- ```python\n  x = 1\n  ```\n\n## Exercises\n\n这是练习。\n"
+    assert fenced_lines(doc) == {6}
+    assert categorise("## Exercises", "## 练习", prose_han(), in_fence=9 in fenced_lines(doc))[0] \
+        != "localise-code-label"
+    for marker in ("*", "+", "1.", "12)"):
+        pad = " " * (len(marker) + 1)
+        assert fenced_lines(f"{marker} ~~~\n{pad}## c\n{pad}~~~\n## h\n") == {2}, marker
+    # a closer counts its up-to-three spaces from the content indent: four more is content
+    assert fenced_lines("1. ```\n   a\n       ```\n      ```\n## h\n") == {2, 3}
+    # a non-blank line indented less than the item ends the item and its block; a blank
+    # line does not
+    assert fenced_lines("- ```\n  a\n\n  b\n## h\n") == {2, 3, 4}
+    assert fenced_lines("- ```\n  a\n```\n## in\n```\n## out\n") == {2, 4}
+    # a fence opened on its own line inside an item, up to three spaces in
+    assert fenced_lines("- 第一步：\n  ```python\n  ## c\n  ```\n## h\n") == {3}
+    # not a list marker: no space after it, or two markers
+    assert fenced_lines("-```\n## h\n") == frozenset()
+    assert fenced_lines("- - ```\n## h\n") == frozenset()
 
 
 def test_heading_inside_fence_is_code():
