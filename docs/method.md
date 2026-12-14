@@ -66,8 +66,8 @@ stay distinguishable.
 Two counts of sync work are given per stratum. `sync_commits` is the number of distinct sync commits
 with at least one document stamped with that version, so a sync whose documents carry different records
 is counted once in each stratum it spans, and the strata's `sync_commits` can sum to more than the number
-of sync commits. `sync_documents` is the number of (document, sync commit) rows stamped with that
-version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so `sync_documents` sums
+of sync commits. `sync_document_rows` is the number of (document, sync commit) rows stamped with that
+version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so `sync_document_rows` sums
 across strata to the total number of `ai-sync` rows.
 
 A sync that touches several documents is stamped per document, from each document's own state file:

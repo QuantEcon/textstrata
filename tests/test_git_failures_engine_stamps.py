@@ -100,7 +100,7 @@ def test_strata_sync_counts(repo, tmp_path):
     run = scan(make_cfg(repo), tmp_path / "out", log=io.StringIO())
     strata = {(s["model"], s["tool_version"]): s for s in run["engine_strata"]}
     # strata with sync work (a stratum may exist for other machine work only)
-    assert {k: (s["sync_commits"], s["sync_documents"]) for k, s in strata.items()
+    assert {k: (s["sync_commits"], s["sync_document_rows"]) for k, s in strata.items()
             if s["sync_commits"]} == {
         ("alpha", "1.1"): (2, 2), ("beta", "2.1"): (1, 1), ("gamma", "3.0"): (1, 2)}
     rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -108,8 +108,8 @@ def test_strata_sync_counts(repo, tmp_path):
     assert {r["sha"] for r in syncs} == {shas["sync"], sync2, sync3}
     # sync_commits counts the two-engine sync in both strata: 4 for 3 sync commits
     assert sum(s["sync_commits"] for s in strata.values()) == 4
-    # sync_documents is additive: it totals the ai-sync rows
-    assert sum(s["sync_documents"] for s in strata.values()) == len(syncs) == 5
+    # sync_document_rows is additive: it totals the ai-sync rows
+    assert sum(s["sync_document_rows"] for s in strata.values()) == len(syncs) == 5
 
 
 def test_failed_git_show_is_logged(repo, tmp_path, monkeypatch):

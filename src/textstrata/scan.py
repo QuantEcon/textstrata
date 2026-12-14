@@ -415,7 +415,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if key in strata:
                 strata[key]["overwrote_prose_by_prior_tier"].update(dd["prose_deleted_by_prior_tier"])
     engine_strata = [{"model": s["model"], "tool_version": s["tool_version"],
-                      "sync_commits": len(s["_shas"]), "sync_documents": s["_rows"],
+                      "sync_commits": len(s["_shas"]), "sync_document_rows": s["_rows"],
                       "prose_churn": s["prose_churn"],
                       "prose_char_churn": s["prose_char_churn"],
                       "overwrote_prose_by_prior_tier": dict(s["overwrote_prose_by_prior_tier"])}
