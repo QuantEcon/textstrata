@@ -120,6 +120,84 @@ def test_baseline_strategy_validated(tmp_path):
     assert load_config(p).baseline.strategy == "state-file"
 
 
+def test_sha_overrides_validated(tmp_path):
+    from textstrata.config import load_overrides
+    (tmp_path / ".git").mkdir()
+
+    def cfg_with(baseline_sha):
+        p = tmp_path / "c.yml"
+        p.write_text(f"name: t\nrepo: {tmp_path}\nbaseline:\n  overrides:\n"
+                     f"    lectures/a.md: {baseline_sha}\noverrides: ov.yml\n", encoding="utf-8")
+        return p
+
+    # an all-digit baseline value: unquoted it is a number (an error), quoted it is fine
+    with pytest.raises(ConfigError, match="read by YAML as a number; quote it"):
+        load_config(cfg_with("1234567"))
+    assert load_config(cfg_with("'1234567'")).baseline.overrides == {"lectures/a.md": "1234567"}
+    for bad, msg in (("abc12", "7 to 40 hex"), ("'cd9808g'", "7 to 40 hex")):
+        with pytest.raises(ConfigError, match=msg):
+            load_config(cfg_with(bad))
+    cfg = load_config(cfg_with("CD9808C"))
+    assert cfg.baseline.overrides == {"lectures/a.md": "cd9808c"}
+    # per-commit keys: unquoted 0123456 is YAML's octal 42798
+    ov = tmp_path / "ov.yml"
+    ov.write_text("overrides:\n  0123456: seed\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="42798 was read by YAML as a number; quote it"):
+        load_overrides(cfg)
+    ov.write_text("overrides:\n  '0123456': seed\n  8b97f8a: {tier: seed, note: x}\n", encoding="utf-8")
+    assert load_overrides(cfg) == {"0123456": "seed", "8b97f8a": "seed"}
+    ov.write_text("overrides:\n  8b97f8: seed\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="7 to 40 hex"):
+        load_overrides(cfg)
+
+
+def test_override_report(tmp_path):
+    ctx = make_ctx(tmp_path, {"abcdef1": "seed", "1234567": "seed", "fedcba9": "seed", "7777777": "seed"})
+    T = "f" * 40
+    # one commit in two documents' histories is one match
+    for _ in range(2):
+        ctx.classify(c("abcdef1" + "0" * 33), T, False)
+    # two distinct commits behind one prefix: reported, and the override decides neither,
+    # whichever is classified first
+    ctx.know_commits(["1234567" + "0" * 33, "1234567" + "1" * 33])
+    assert ctx.classify(c("1234567" + "0" * 33), T, False) != "seed"
+    assert ctx.classify(c("1234567" + "1" * 33), T, False) != "seed"
+    # an override on a machine commit cannot apply
+    ctx.classify(c("fedcba9" + "0" * 33, subject="[translation-sync] x"), T, False)
+    report = ctx.override_report()
+    assert not any("abcdef1" in ln for ln in report)
+    assert any(ln.startswith("override 1234567 matches 2 commits") and "is ignored" in ln for ln in report)
+    assert ctx.classify(c("abcdef1" + "0" * 33), T, False) == "seed"  # an unambiguous one still applies
+    assert any(ln.startswith("override fedcba9 not applied") and "ai-sync" in ln for ln in report)
+    assert "override 7777777 matches no commit in the scanned histories" in report
+
+
+def test_overrides_file_shapes(tmp_path):
+    from textstrata.config import load_overrides
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\noverrides: ov.yml\n", encoding="utf-8")
+    cfg = load_config(p)
+    ov = tmp_path / "ov.yml"
+    # every entry commented out: no overrides, not a crash
+    ov.write_text("overrides:\n  # 8b97f8a: seed\n", encoding="utf-8")
+    assert load_overrides(cfg) == {}
+    ov.write_text("", encoding="utf-8")
+    assert load_overrides(cfg) == {}
+    ov.write_text("overrides: [8b97f8a]\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="must be a mapping"):
+        load_overrides(cfg)
+    # malformed but falsy values are errors too, not a silently empty overrides file
+    for text in ("overrides: []\n", "overrides: false\n", "overrides: 0\n", "[]\n", "false\n", "0\n"):
+        ov.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError, match="must be a mapping"):
+            load_overrides(cfg)
+    # nested prefixes would match one commit and only one could apply
+    ov.write_text("overrides:\n  fbe627f: seed\n  fbe627f72: human-editor\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="fbe627f is a prefix of override fbe627f72"):
+        load_overrides(cfg)
+
+
 def test_iso_date_normalises_utc():
     from datetime import datetime
     # newer git writes `Z`, older `+00:00`: artefacts always carry `+00:00`

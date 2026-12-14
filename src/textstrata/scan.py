@@ -24,6 +24,7 @@ from .config import TIERS, Config, load_overrides
 from .git import (
     Commit,
     GitError,
+    all_commits,
     blame_lines,
     clear_caches,
     commit_meta,
@@ -133,6 +134,11 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
         if t_sha is None:
             print(f"  {f}: baseline override {forced} matches no commit in its history; "
                   "treated as untranslated", file=log)
+        matched = sorted({c.sha for c in hist if c.sha.startswith(forced)})
+        if len(matched) > 1:
+            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+                  f"({', '.join(m[:12] for m in matched)}); using the newest, {str(t_sha)[:12]}; "
+                  "lengthen the prefix", file=log)
         return t_sha, t_date
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log)
@@ -172,6 +178,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     head = head_sha(repo)
     files = ls_files(repo, cfg.files)
+    for doc in sorted(set(cfg.baseline.overrides) - set(files)):
+        print(f"  {doc}: baseline override for a document not in `files` ({cfg.files}); ignored",
+              file=log)
     print(f"{cfg.name}: {len(files)} documents at {head[:7]}", file=log)
 
     commit_rows: list[dict] = []
@@ -180,6 +189,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     histories: dict[str, list[Commit]] = {}
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
+    # an override prefix is ambiguous against every commit reachable from HEAD, known before
+    # any commit is classified (followed histories leave out merges, which blame can reach);
+    # without per-commit overrides there is nothing to judge, so the history is not walked
+    if ctx.overrides:
+        ctx.know_commits(all_commits(repo))
     for f in files:
         hist = file_history(repo, f)
         histories[f] = hist
@@ -381,6 +395,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                     d.source["pending_subjects"] = [s for _h, _d, s in pend][:5]
                 except GitError:
                     pass
+
+    for line in ctx.override_report():
+        print(f"  {line}", file=log)
 
     # ---- engine-version strata over the machine's sync work -----------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine

@@ -60,3 +60,15 @@ overrides:
 ```
 
 Overrides apply after the machine and baseline rules (which they cannot reclassify) and before the author rules. Keep them few and annotated: every entry is a claim that the rules got a commit wrong.
+
+## SHA prefixes
+
+Every SHA in an overrides file key and in `baseline.overrides` is a prefix of **7 to 40 hex digits**; shorter prefixes and non-hex values are a config error, and upper case is folded to lower case. Two keys of one overrides file where one is a prefix of the other (`fbe627f` and `fbe627f72`) are a config error: both would match the same commit and only one could apply. An empty overrides file, or one whose `overrides:` is empty (every entry commented out), means no overrides; any other non-mapping value (`overrides: []`, `false`, `0`) is a config error. `textstrata scan` reports any of these errors as `config error: …` with exit status 2, before writing any artefact. **Quote an all-digit SHA**: YAML reads an unquoted `0123456` as the octal number 42798 (and `1234567` as an integer), which would never match a commit, so a SHA that arrives as a number is a config error that says to quote it (`'0123456': seed`).
+
+An entry that cannot apply is named in the scan log, never silently ignored:
+
+- a per-commit override that matches no commit in the scanned histories, or more than one commit reachable from `HEAD` (the override is then **ignored**, since it does not say which commit was reviewed; every reachable commit counts, merges and commits to other files included, so the answer does not depend on which documents are scanned), or only commits that the machine and baseline rules keep;
+- a `baseline.overrides` entry that matches no commit in its document's history (the document is then untranslated) or more than one (the newest is used).
+- a `baseline.overrides` entry for a document that is not among the scanned `files` (a typo, a renamed or deleted document); it is ignored.
+
+Lengthen an ambiguous prefix; delete or correct an unmatched one.
