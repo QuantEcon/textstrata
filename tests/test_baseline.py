@@ -175,3 +175,30 @@ def test_unpaired_lines_prose_gated(engine_repo, tmp_path):
     assert ("code-or-markup", "y = 2") in got
     assert all(p["taxonomy"] == "formatting" for p in mine if p["category"] == "code-or-markup")
     assert not any(p["category"] == "deletion" for p in mine)
+
+
+def test_heading_comment_in_code_cell(tmp_path):
+    # a column-0 `## ` comment inside a code cell is a code label; the same shape
+    # outside the fence is a heading, i.e. prose
+    repo = tmp_path / "repo"
+    (repo / "lectures").mkdir(parents=True)
+    (repo / ".translate" / "state").mkdir(parents=True)
+    git(repo, "init", "-q")
+    doc = repo / "lectures" / "d.md"
+    before = ("# 讲座丁\n\n## Draw the plot\n\n这是机器翻译的第一稿。\n\n"
+              "```{code-cell} ipython3\n## Draw the plot\nx = 1\n```\n")
+    doc.write_text(before, encoding="utf-8")
+    (repo / ".translate" / "state" / "d.md.yml").write_text("model: alpha-1\n", encoding="utf-8")
+    commit(repo, "Initial translation via translate init", "2026-03-20T10:00:00Z")
+    doc.write_text(before.replace("## Draw the plot", "## 画图"), encoding="utf-8")
+    sha = commit(repo, "Translate the plot labels", "2026-04-01T10:00:00Z")
+    cfg = make_cfg(repo)
+    cfg.prose.code_patterns = [r"^\s*[@#]", r"[=\[\]]"]
+    with open(os.devnull, "w") as devnull:
+        scan(cfg, tmp_path / "out", log=devnull)
+    pairs = [json.loads(ln) for ln in (tmp_path / "out" / "pairs.jsonl").open(encoding="utf-8")]
+    # in file order: the heading (line 3), then the comment in the cell (line 8)
+    mine = [p["category"] for p in pairs if p["sha"] == sha[:8]]
+    assert len(mine) == 2
+    assert mine[0] not in ("localise-code-label", "code-or-markup")
+    assert mine[1] == "localise-code-label"

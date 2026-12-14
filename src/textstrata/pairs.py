@@ -17,10 +17,14 @@ from .prose import Prose
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # A markdown heading of level 2+ (at most three leading spaces, as in CommonMark) is
-# prose structure, not code. A level-1 `# ` line is indistinguishable from a code
-# comment by the line alone and is left to `prose.code_patterns`; so is an indented
-# `## ` comment.
+# prose structure, not code — unless the line sits inside a fenced code block, where
+# it is a comment (see `fenced_lines`). A level-1 `# ` line is indistinguishable from
+# a code comment by the line alone and is left to `prose.code_patterns`; so is an
+# indented `## ` comment.
 HEADING = re.compile(r"^ {0,3}#{2,6}\s")
+# A CommonMark code fence: up to three spaces, then three or more backticks or tildes.
+# A backtick fence's info string may not contain a backtick.
+FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
 # right after an identifier character, `]` or `)` is indexing (`results[k](t)`), not a link.
 MD_LINK = re.compile(r"(?<![A-Za-z0-9_\])])!?\[[^\]\n]*\]\([^)\n]*\)")
@@ -67,22 +71,54 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
     return hunks
 
 
-def is_codeish(line: str, prose: Prose) -> bool:
+def fenced_lines(text: str) -> frozenset[int]:
+    """1-based numbers of the lines inside fenced code blocks (delimiters excluded).
+
+    CommonMark fences at the top level: an opener of three or more backticks or tildes
+    (up to three leading spaces) is closed by a fence of the same character, at least
+    as long, with nothing after it but whitespace; an unclosed fence runs to the end of
+    the text. Fences nested in list items or block quotes, and indented code blocks,
+    are not recognised.
+    """
+    inside: list[int] = []
+    opener = ""
+    for i, line in enumerate(text.splitlines(), start=1):
+        m = FENCE.match(line)
+        if not opener:
+            if m:
+                opener = m.group(1)
+            continue
+        if (m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener)
+                and not line[m.end():].strip()):
+            opener = ""
+            continue
+        inside.append(i)
+    return frozenset(inside)
+
+
+def is_codeish(line: str, prose: Prose, in_fence: bool = False) -> bool:
     """Whether an untranslated line looks like code or markup whose label could be localised.
 
-    The code patterns come from config (`prose.code_patterns`).
+    The code patterns come from config (`prose.code_patterns`). A heading-shaped line is
+    exempt — it is prose structure — unless `in_fence` says it sits inside a fenced code
+    block, where the patterns decide as for any other line.
     """
-    if HEADING.match(line):
+    if HEADING.match(line) and not in_fence:
         return False
     stripped = MD_LINK.sub("", line)
     return any(p.search(stripped) for p in prose.code)
 
 
-def categorise(old: str, new: str, prose: Prose) -> tuple[str, float]:
+def categorise(old: str, new: str, prose: Prose, in_fence: bool = False) -> tuple[str, float]:
+    """Category and similarity of one before/after pair.
+
+    `in_fence`: the old line sits inside a fenced code block in its file revision
+    (default: not known, treated as outside), which lifts the heading exemption.
+    """
     o_p, n_p = prose.is_prose(old), prose.is_prose(new)
     sm = difflib.SequenceMatcher(None, old, new)
     sim = sm.ratio()
-    if not o_p and n_p and is_codeish(old, prose):
+    if not o_p and n_p and is_codeish(old, prose, in_fence):
         return "localise-code-label", sim
     if not o_p and not n_p:
         return "code-or-markup", sim
