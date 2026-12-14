@@ -125,13 +125,18 @@ def state_revisions(repo: Path, state_dir: str, doc: str, hist: list[Commit] | N
 
 
 def read_state(repo: Path, state_dir: str | None, doc: str, hist: list[Commit] | None = None,
-               taken: frozenset[str] = frozenset()) -> dict[str, str]:
-    """The record in force at HEAD: the newest name with a state file at HEAD, read from git."""
+               taken: frozenset[str] = frozenset(), head: str | None = None) -> dict[str, str]:
+    """The record in force at HEAD: the newest name with a state file at HEAD, read from git.
+
+    HEAD is resolved to a commit (or `head` is used) before reading: git reads are
+    cached by revision, and the name `HEAD` would outlive a new commit.
+    """
     if not state_dir:
         return {}
+    head = head or head_sha(repo)
     for name in state_names(doc, hist, taken):
         errors: list[str] = []
-        text = show(repo, "HEAD", state_dir.rstrip("/") + "/" + name + ".yml", errors.append)
+        text = show(repo, head, state_dir.rstrip("/") + "/" + name + ".yml", errors.append)
         if not errors:
             return parse_state(text)
     return {}
@@ -282,9 +287,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         hist = histories[f]
         # composition at HEAD, prose lines only
         comp: Counter = Counter()
-        head_text = show(repo, "HEAD", f, git_failed(log, f, head))
+        head_text = show(repo, head, f, git_failed(log, f, head))
         d.lines_head = head_text.count("\n")
-        for sha, _ln, text in blame_lines(repo, "HEAD", f):
+        for sha, _ln, text in blame_lines(repo, head, f):
             if prose.is_prose(text):
                 comp[tier_for(f, sha)] += 1
         d.prose_lines_head = sum(comp.values())
@@ -418,7 +423,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         # staleness against the source repository
         src_repo = cfg.resolve(cfg.source.repo)
         if src_repo is not None:
-            st = read_state(repo, cfg.machine.state_dir, f, hist, taken)
+            st = read_state(repo, cfg.machine.state_dir, f, hist, taken, head)
             d.source = {"source_sha": st.get("source-sha"), "model": st.get("model"),
                         "synced_at": st.get("synced-at"), "mode": st.get("mode"),
                         "tool_version": st.get("tool-version"), "pending_commits": None}

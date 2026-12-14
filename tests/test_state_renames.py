@@ -232,3 +232,22 @@ def test_earlier_name_of_another_document_is_skipped(tmp_path):
     assert docs["lectures/p.md"]["translated"] is False
     assert docs["lectures/intro.md"]["translated"] is True
     assert stamps(tmp_path / "out", "lectures/p.md") == {sync: (None, None)}
+
+
+def test_read_state_follows_a_new_commit(tmp_path):
+    # git reads are cached by revision: HEAD is resolved first, so a second read in the
+    # same process after a new commit sees the new record, and a newly added state file
+    repo = tmp_path / "fresh"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    write(repo, "lectures/y.md", DOC)
+    write(repo, "lectures/z.md", DOC)
+    write(repo, f"{STATE}/y.md.yml", "model: alpha\n")
+    commit(repo, "Draft", "2025-01-01T00:00:00+00:00")
+    assert read_state(repo, STATE, "lectures/y.md")["model"] == "alpha"
+    assert read_state(repo, STATE, "lectures/z.md") == {}
+    write(repo, f"{STATE}/y.md.yml", "model: beta\n")
+    write(repo, f"{STATE}/z.md.yml", "model: gamma\n")
+    commit(repo, "Sync", "2025-02-01T00:00:00+00:00")
+    assert read_state(repo, STATE, "lectures/y.md")["model"] == "beta"
+    assert read_state(repo, STATE, "lectures/z.md")["model"] == "gamma"
