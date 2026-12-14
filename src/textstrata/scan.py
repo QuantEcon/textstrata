@@ -26,7 +26,9 @@ from .config import TIERS, Config, load_overrides
 from .git import (
     Commit,
     GitError,
+    all_commits,
     blame_lines,
+    clear_caches,
     commit_meta,
     diff_u0,
     file_history,
@@ -69,6 +71,13 @@ class DocResult:
     source: dict = field(default_factory=dict)                       # staleness vs source repo
 
 
+def git_failed(log, doc: str, sha: str):
+    """An `on_error` callback that writes a failed git call to the scan log with its context."""
+    def report(err: str) -> None:
+        print(f"  {doc} @ {sha[:7]}: {' '.join(err.split())}", file=log)
+    return report
+
+
 def _days(a: str, b: str) -> int:
     return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).days
 
@@ -90,21 +99,70 @@ def parse_state(text: str) -> dict[str, str]:
     return out
 
 
-def read_state(repo: Path, state_dir: str | None, doc: str) -> dict[str, str]:
+def state_names(doc: str, hist: list[Commit] | None = None, taken: frozenset[str] = frozenset()) -> list[str]:
+    """The names the document's state record may be filed under, newest first.
+
+    The current file name, then the earlier names in its followed history, newest
+    first. An earlier name in `taken` (another scanned document's current name) is
+    skipped: the record filed under it belongs to that document.
+    """
+    names = [Path(doc).name]
+    for c in reversed(hist or []):
+        name = Path(c.path).name
+        if name not in names and name not in taken:
+            names.append(name)
+    return names
+
+
+def state_revisions(repo: Path, state_dir: str, doc: str, hist: list[Commit] | None = None,
+                    taken: frozenset[str] = frozenset()) -> list[tuple[str, Commit]]:
+    """(state-file path, revision) for the document's merged state record, oldest first.
+
+    The revisions of the newest name that has a state file in git, preceded by each
+    earlier name's revisions dated before the first revision taken from the next-newer
+    name. For a document that was never renamed this is the state file's history.
+    """
+    base = state_dir.rstrip("/") + "/"
+    merged: list[tuple[str, Commit]] = []
+    cutoff: datetime | None = None
+    for name in state_names(doc, hist, taken):
+        path = base + name + ".yml"
+        revs = file_history(repo, path)
+        if cutoff is not None:
+            revs = [c for c in revs if datetime.fromisoformat(c.date) < cutoff]
+        if revs:
+            merged[:0] = [(path, c) for c in revs]
+            cutoff = datetime.fromisoformat(revs[0].date)
+    return merged
+
+
+def read_state(repo: Path, state_dir: str | None, doc: str, hist: list[Commit] | None = None,
+               taken: frozenset[str] = frozenset(), head: str | None = None) -> dict[str, str]:
+    """The record in force at HEAD: the newest name with a state file at HEAD, read from git.
+
+    HEAD is resolved to a commit (or `head` is used) before reading: git reads are
+    cached by revision, and the name `HEAD` would outlive a new commit.
+    """
     if not state_dir:
         return {}
-    p = repo / state_dir / (Path(doc).name + ".yml")
-    if not p.exists():
-        return {}
-    return parse_state(p.read_text(encoding="utf-8"))
+    head = head or head_sha(repo)
+    for name in state_names(doc, hist, taken):
+        errors: list[str] = []
+        text = show(repo, head, state_dir.rstrip("/") + "/" + name + ".yml", errors.append)
+        if not errors:
+            return parse_state(text)
+    return {}
 
 
-def state_timeline(repo: Path, state_dir: str | None, doc: str) -> list[tuple[str, dict[str, str]]]:
-    """(date, fields) for every revision of the document's state file, oldest first."""
+def state_timeline(repo: Path, state_dir: str | None, doc: str, log=None,
+                   hist: list[Commit] | None = None,
+                   taken: frozenset[str] = frozenset()) -> list[tuple[str, dict[str, str]]]:
+    """(date, fields) for every revision of the document's merged state record, oldest first."""
     if not state_dir:
         return []
-    path = state_dir.rstrip("/") + "/" + Path(doc).name + ".yml"
-    return [(c.date, parse_state(show(repo, c.sha, c.path))) for c in file_history(repo, path)]
+    return [(c.date, parse_state(show(repo, c.sha, c.path,
+                                      git_failed(log, f"{doc} (state file {path})", c.sha) if log else None)))
+            for path, c in state_revisions(repo, state_dir, doc, hist, taken)]
 
 
 def engine_version_at(revs: list[tuple[str, dict[str, str]]], date: str) -> dict[str, str]:
@@ -126,8 +184,8 @@ def engine_version_at(revs: list[tuple[str, dict[str, str]]], date: str) -> dict
     return prior
 
 
-def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
-                       hist: list[Commit], log=sys.stderr) -> tuple[str | None, str | None]:
+def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str, hist: list[Commit],
+                       log=sys.stderr, taken: frozenset[str] = frozenset()) -> tuple[str | None, str | None]:
     """The document's translation moment under the configured baseline strategy.
 
     A `baseline.overrides` entry wins regardless of strategy: it is the reviewed
@@ -142,24 +200,29 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str,
         if t_sha is None:
             print(f"  {f}: baseline override {forced} matches no commit in its history; "
                   "treated as untranslated", file=log)
+        matched = sorted({c.sha for c in hist if c.sha.startswith(forced)})
+        if len(matched) > 1:
+            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+                  f"({', '.join(m[:12] for m in matched)}); using the newest, {str(t_sha)[:12]}; "
+                  "lengthen the prefix", file=log)
         return t_sha, t_date
     if cfg.baseline.strategy == "state-file":
-        return _state_file_moment(cfg, repo, f, hist, log)
+        return _state_file_moment(cfg, repo, f, hist, log, taken)
     for c in hist:  # script-jump
-        if prose.is_translated(show(repo, c.sha, c.path)):
+        if prose.is_translated(show(repo, c.sha, c.path, git_failed(log, f, c.sha))):
             return c.sha, c.date
     return None, None
 
 
-def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit],
-                       log) -> tuple[str | None, str | None]:
-    state_path = cfg.machine.state_dir.rstrip("/") + "/" + Path(f).name + ".yml"  # type: ignore[union-attr]
-    st_hist = file_history(repo, state_path)
+def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit], log,
+                       taken: frozenset[str] = frozenset()) -> tuple[str | None, str | None]:
+    st_hist = state_revisions(repo, cfg.machine.state_dir, f, hist, taken)  # type: ignore[arg-type]
     if not st_hist:
+        state_path = cfg.machine.state_dir.rstrip("/") + "/" + Path(f).name + ".yml"  # type: ignore[union-attr]
         print(f"  {f}: no state file at {state_path}; untranslated under state-file "
               "(a baseline.overrides entry corrects this)", file=log)
         return None, None
-    first = st_hist[0]
+    first = st_hist[0][1]
     for c in hist:
         if c.sha == first.sha:
             return c.sha, c.date
@@ -174,12 +237,17 @@ def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit],
 
 def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     repo = cfg.repo
+    clear_caches()
     prose = Prose(cfg.prose)
     roster = Roster.load(cfg.resolve(cfg.people.roster))
     ctx = TierContext(cfg, roster, load_overrides(cfg))
     out_dir.mkdir(parents=True, exist_ok=True)
     head = head_sha(repo)
     files = ls_files(repo, cfg.files)
+    for doc in sorted(set(cfg.baseline.overrides) - set(files)):
+        print(f"  {doc}: baseline override for a document not in `files` ({cfg.files}); ignored",
+              file=log)
+    taken = frozenset(Path(f).name for f in files)  # current names: their state records are theirs
     print(f"{cfg.name}: {len(files)} documents at {head[:7]}", file=log)
 
     commit_rows: list[dict] = []
@@ -188,10 +256,15 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     histories: dict[str, list[Commit]] = {}
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
+    # an override prefix is ambiguous against every commit reachable from HEAD, known before
+    # any commit is classified (followed histories leave out merges, which blame can reach);
+    # without per-commit overrides there is nothing to judge, so the history is not walked
+    if ctx.overrides:
+        ctx.know_commits(all_commits(repo))
     for f in files:
         hist = file_history(repo, f)
         histories[f] = hist
-        t_sha, t_date = translation_moment(cfg, repo, prose, f, hist, log)
+        t_sha, t_date = translation_moment(cfg, repo, prose, f, hist, log, taken)
         revs: list[tuple[str, dict[str, str]]] | None = None  # state timeline, read on first sync
         before = True
         for c in hist:
@@ -208,7 +281,7 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                    "engine_model": None, "engine_tool_version": None}
             if tier == "ai-sync":
                 if revs is None:
-                    revs = state_timeline(repo, cfg.machine.state_dir, f)
+                    revs = state_timeline(repo, cfg.machine.state_dir, f, log, hist, taken)
                 if revs:
                     st = engine_version_at(revs, c.date)
                     row["engine_model"] = st.get("model")
@@ -241,9 +314,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         hist = histories[f]
         # composition at HEAD, prose lines only
         comp: Counter = Counter()
-        head_text = show(repo, "HEAD", f)
+        head_text = show(repo, head, f, git_failed(log, f, head))
         d.lines_head = head_text.count("\n")
-        for sha, _ln, text in blame_lines(repo, "HEAD", f):
+        for sha, _ln, text in blame_lines(repo, head, f):
             if prose.is_prose(text):
                 comp[tier_for(f, sha)] += 1
         d.prose_lines_head = sum(comp.values())
@@ -253,23 +326,35 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         d.baseline_survival_pct = d.composition_pct.get("ai-initial", 0.0)
         # similarity initial -> HEAD
         t_path = next((c.path for c in hist if c.sha == d.translation_sha), f)
-        init_lines = show(repo, d.translation_sha, t_path).splitlines()  # type: ignore[arg-type]
+        init_lines = show(repo, d.translation_sha, t_path,  # type: ignore[arg-type]
+                          git_failed(log, f, d.translation_sha)).splitlines()
         delivered_lines += sum(1 for ln in init_lines if prose.is_prose(ln))
         head_lines = head_text.splitlines()
         if init_lines and head_lines:
             d.similarity_initial_head = round(
                 difflib.SequenceMatcher(None, init_lines, head_lines).ratio(), 4)
-        # commits after the translation moment
-        post = [c for c in hist if d.translation_date and c.date > d.translation_date]
+        # commits after the translation moment, by position in the followed history:
+        # author dates carry the author's UTC offset, so comparing them as strings
+        # misorders commits made in different time zones
+        t_idx = next((i for i, c in enumerate(hist) if c.sha == d.translation_sha), None)
+        if t_idx is None:   # every translation_moment path picks from hist; guard the invariant
+            raise RuntimeError(f"{f}: translation commit {d.translation_sha} not in its followed history")
+        post = hist[t_idx + 1:]
         d.commits_by_tier = dict(Counter(tier_of[(f, c.sha)] for c in post))
         # per-commit diffs: prose churn, pairs, overwrites
         churn: Counter = Counter()
         char_churn: Counter = Counter()
+        # the document's path at each commit's parent: the path of the preceding commit in
+        # the followed history, which differs from the commit's own path when it renamed it
+        parent_path = {c.sha: (hist[i - 1].path if i else c.path) for i, c in enumerate(hist)}
         for c in post:
             tier = tier_of[(f, c.sha)]
+            old_path = parent_path[c.sha]
             try:
-                hunks = parse_hunks(diff_u0(repo, c.sha, c.path))
-            except GitError:
+                hunks = parse_hunks(diff_u0(repo, c.sha, c.path, old_path))
+            except GitError as e:
+                # the commit's churn, pairs and overwrites are missing from the numbers: say so
+                git_failed(log, f, c.sha)(str(e))
                 continue
             p_adds = sum(1 for h in hunks for ln in h.new if prose.is_prose(ln))
             p_dels = sum(1 for h in hunks for ln in h.old if prose.is_prose(ln))
@@ -295,8 +380,9 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if tier == "ai-sync":
                 # what did the machine replace? blame the deleted prose lines at the parent
                 try:
-                    parent_blame = {ln: sha for sha, ln, _t in blame_lines(repo, f"{c.sha}^", c.path)}
-                except GitError:
+                    parent_blame = {ln: sha for sha, ln, _t in blame_lines(repo, f"{c.sha}^", old_path)}
+                except GitError as e:
+                    git_failed(log, f, c.sha)(str(e))
                     parent_blame = {}
                 prior: Counter = Counter()
                 examples: list[dict] = []
@@ -314,8 +400,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                                              "after": (h.new[i].strip()[:160] if i < len(h.new) else "")})
                 if prior:
                     overwrites.setdefault(c.sha, {"date": c.date, "subject": c.subject, "documents": {}})
+                    # each document carries the record its own state file holds for this sync
                     overwrites[c.sha]["documents"][f] = {"prose_deleted_by_prior_tier": dict(prior),
-                                                         "examples": examples}
+                                                         "examples": examples,
+                                                         "engine_model": row["engine_model"],
+                                                         "engine_tool_version": row["engine_tool_version"]}
                 continue
             if tier == "seed":
                 continue
@@ -357,23 +446,27 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                   and (rows_by_key[(f, c.sha)]["prose_adds"] + rows_by_key[(f, c.sha)]["prose_dels"])
                   >= cfg.review_state.min_prose_lines]
         if humans:
-            d.first_human_touch = min(c.date for c in humans)
-            d.last_human_touch = max(c.date for c in humans)
-            d.days_to_first_human_touch = _days(d.translation_date, d.first_human_touch)  # type: ignore[arg-type]
+            # first and last by history position (`humans` keeps `post`'s order), like `post` itself;
+            # an author date skewed before the translation floors the day count at 0
+            d.first_human_touch = humans[0].date
+            d.last_human_touch = humans[-1].date
+            d.days_to_first_human_touch = max(0, _days(d.translation_date, d.first_human_touch))  # type: ignore[arg-type]
             ids = set()
             for c in humans:
                 person = roster.resolve_email(c.email)
                 ids.add(person.id if person else c.author)
             d.human_ids = sorted(ids)
+            # syncs after the last human touch in history order (`humans` keeps `post`'s order)
+            last_idx = post.index(humans[-1])
             d.syncs_since_last_human_touch = sum(
-                1 for c in post if tier_of[(f, c.sha)] == "ai-sync" and c.date > d.last_human_touch)
+                1 for c in post[last_idx + 1:] if tier_of[(f, c.sha)] == "ai-sync")
             d.review_state = ("audit-stale"
                               if d.syncs_since_last_human_touch >= cfg.review_state.stale_after_syncs
                               else "human-touched")
         # staleness against the source repository
         src_repo = cfg.resolve(cfg.source.repo)
         if src_repo is not None:
-            st = read_state(repo, cfg.machine.state_dir, f)
+            st = read_state(repo, cfg.machine.state_dir, f, hist, taken, head)
             d.source = {"source_sha": st.get("source-sha"), "model": st.get("model"),
                         "synced_at": st.get("synced-at"), "mode": st.get("mode"),
                         "tool_version": st.get("tool-version"), "pending_commits": None}
@@ -383,8 +476,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
                     pend = log_range(src_repo, f"{st['source-sha']}..HEAD", f)
                     d.source["pending_commits"] = len(pend)
                     d.source["pending_subjects"] = [s for _h, _d, s in pend][:5]
-                except GitError:
-                    pass
+                except GitError as e:
+                    git_failed(log, f, st["source-sha"])(str(e))
+
+    for line in ctx.override_report():
+        print(f"  {line}", file=log)
 
     # ---- engine-version strata over the machine's sync work -----------------------------
     # keyed by the state-file record each sync wrote; None -> "unrecorded" (pre-engine
@@ -396,22 +492,25 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         key = (r["engine_model"], r["engine_tool_version"])
         s = strata.setdefault(key, {"model": key[0] or "unrecorded",
                                     "tool_version": key[1] or "unrecorded",
-                                    "_shas": set(), "_first": r["date"],
+                                    "_shas": set(), "_rows": 0, "_first": r["date"],
                                     "prose_churn": 0, "prose_char_churn": 0,
                                     "overwrote_prose_by_prior_tier": Counter()})
         s["_shas"].add(r["sha"])
+        s["_rows"] += 1
         s["_first"] = min(s["_first"], r["date"], key=datetime.fromisoformat)
         s["prose_churn"] += r["prose_adds"] + r["prose_dels"]
         s["prose_char_churn"] += r["prose_chars_added"] + r["prose_chars_deleted"]
     for sha, rec in overwrites.items():
+        # top-level stamp: the first document's record (kept for compatibility)
         row = rows_by_key[(next(iter(rec["documents"])), sha)]
         rec["engine_model"], rec["engine_tool_version"] = row["engine_model"], row["engine_tool_version"]
-        key = (row["engine_model"], row["engine_tool_version"])
-        if key in strata:
-            for dd in rec["documents"].values():
+        for dd in rec["documents"].values():
+            key = (dd["engine_model"], dd["engine_tool_version"])
+            if key in strata:
                 strata[key]["overwrote_prose_by_prior_tier"].update(dd["prose_deleted_by_prior_tier"])
     engine_strata = [{"model": s["model"], "tool_version": s["tool_version"],
-                      "sync_commits": len(s["_shas"]), "prose_churn": s["prose_churn"],
+                      "sync_commits": len(s["_shas"]), "sync_document_rows": s["_rows"],
+                      "prose_churn": s["prose_churn"],
                       "prose_char_churn": s["prose_char_churn"],
                       "overwrote_prose_by_prior_tier": dict(s["overwrote_prose_by_prior_tier"])}
                      for _key, s in sorted(strata.items(),

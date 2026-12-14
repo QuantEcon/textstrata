@@ -27,7 +27,9 @@ Rules are applied in order; the first match wins. Content rules come before auth
 
 Strategy `script-jump`: the first revision at which the document's ratio of target-script characters (whitespace removed) reaches `prose.threshold` (default 5%). This is computed from content, not commit messages, and survives generic PR titles.
 
-Strategy `state-file`: the first revision of the document's per-document state file (`machine.state_dir/<name>.yml`, renames followed) marks the moment — the engine's own record that it created the translation, available in repositories that are engine-managed from the start. When the engine landed the document and its state file as adjacent single-file commits, the moment is the last document revision not after the state file's creation. A document with no state file is untranslated under this strategy, and the scan log says so.
+Strategy `state-file`: the first revision of the document's per-document state file (`machine.state_dir/<name>.yml`, renames followed; for a renamed document, its merged record as described under *Engine-version strata*) marks the moment — the engine's own record that it created the translation, available in repositories that are engine-managed from the start. When the engine landed the document and its state file as adjacent single-file commits, the moment is the last document revision not after the state file's creation. A document with no state file is untranslated under this strategy, and the scan log says so.
+
+A commit is before or after the moment by its position in the document's followed history (`git log --follow --topo-order`, so no commit is listed before its parent whatever the committer clocks say), and "syncs since the last human touch" are counted the same way; author dates carry the author's UTC offset and are never compared as text. The first and last human touch are likewise the first and last in that order; an author date skewed before the translation moment counts as zero days to first touch. A commit outside that history (one blame reaches by another path, such as a merge) is placed by its author date, compared as an instant.
 
 Under both strategies, documents whose history defeats the rule (a discarded draft, a regenerated translation, a missing state file) take a per-document override in `baseline.overrides`.
 
@@ -42,7 +44,7 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 | S1 | Composition | prose lines at HEAD by tier of last author (`git blame -w -M`) |
 | S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD |
 | S3 | Derived review state | `machine-only` (no prose-changing roster commit since translation) → `human-touched` → `audit-stale` (≥ `review_state.stale_after_syncs` machine syncs since the last touch) |
-| S4 | Freshness | source commits since the state file's `source-sha` (only with a source repo and state directory) |
+| S4 | Freshness | source commits since the `source-sha` of the state file at HEAD, read from git (only with a source repo and state directory) |
 | F1 | Human churn | prose lines added + deleted by roster-tier commits, per document — also in changed characters; normalise by machine-delivered lines or characters, against the engine strata below |
 | F2 | Overwrites | for each `ai-sync` commit, the prose lines it deleted, blamed at the parent, counted by prior tier |
 | F3 | Edit categories | pair counts by category and taxonomy bucket |
@@ -56,11 +58,57 @@ Each `ai-sync` commit is stamped (`engine_model`, `engine_tool_version` in `comm
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's work per version (`engine_strata`: sync commits, prose and character churn, overwritten
-prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
+the machine's work per version (`engine_strata`: sync commits, sync document-rows, prose and character
+churn, overwritten prose by prior tier), in order of first appearance, and `overwrites.json` entries carry
+the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
+
+Two counts of sync work are given per stratum. `sync_commits` is the number of distinct sync commits
+with at least one document stamped with that version, so a sync whose documents carry different records
+is counted once in each stratum it spans, and the strata's `sync_commits` can sum to more than the number
+of sync commits. `sync_document_rows` is the number of (document, sync commit) rows stamped with that
+version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so `sync_document_rows` sums
+across strata to the total number of `ai-sync` rows.
+
+A sync that touches several documents is stamped per document, from each document's own state file:
+`overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
+first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
+to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
+path, and the record follows the document through renames. The names it may be filed under are the
+document's current name, then the earlier names in its followed history, newest first; an earlier name
+that is the current name of another scanned document is skipped, because that record belongs to that
+document. The merged record is the state-file history of the newest of these names that has one in git,
+preceded by each earlier name's revisions dated before the first revision taken from the next-newer name.
+The engine stamps and the `state-file` translation moment use the merged record; freshness uses the
+newest name with a state file at HEAD. A document that was never renamed has exactly its state file's
+history. Only git is read, never the working tree, so untracked or uncommitted state files change nothing.
+The limit: documents that have shared a name share a record. Two documents with one name in different
+folders share one; and only the current names of scanned documents are skipped, so a record filed under
+an earlier name by a document that no longer carries it, or that lies outside `files`, is still taken.
+
+A commit that renames a document is measured against the document's previous path — the path of the
+preceding commit in its followed history: its diff compares the old path at the parent with the new path
+at the commit, and a renaming sync's overwrites are blamed at the parent under the old path. Its churn,
+pairs and overwrites therefore count only the lines it changed, as for any other commit. A rename alone
+changes no prose, so a roster person's pure rename is not a human touch (it does not set
+`first_human_touch` or move `review_state`).
+
+A git call that fails during a scan is written to the scan log with the document and commit, so a gap
+in the numbers is visible, and the scan carries on. What is lost depends on the call:
+
+- a failed `git diff` of a commit drops the commit's whole contribution to that document: prose churn,
+  line pairs and categories, and for a sync its overwrite evidence (its row in `commits.jsonl` stays,
+  with zero prose counts);
+- a failed blame at a sync's parent loses only the overwrite evidence: the sync's prose churn is already
+  counted, but the document is missing from that sync in `overwrites.json` and from its stratum's
+  overwrite counts;
+- a failed `git show` reads the file as empty: in the translation-moment search that commit is not taken
+  as the moment and the search moves on; at HEAD `lines_head` reads 0, and at HEAD or the translation
+  commit `similarity_initial_head` stays null; an unreadable state-file revision is an empty record, so
+  the syncs it would date read `unrecorded`;
+- a failed source-log range leaves `pending_commits` null (unknown), not zero.
 
 ## The run record
 
@@ -95,6 +143,7 @@ blended into blame; joins happen downstream on document path. Design of record: 
 - **Last-toucher blame** credits a whole line to whoever changed one character of it. Human shares are an upper bound at line granularity; churn is therefore also reported in changed characters (`chars_changed` per pair, `prose_chars_added`/`prose_chars_deleted` per commit, `prose_char_churn_by_tier` per document), where a one-character fix counts as one character. Counts come from `SequenceMatcher` opcodes over the paired lines' raw text; unpaired additions and deletions count the full line.
 - **Line pairing** inside rewritten paragraphs is heuristic (similarity-matched within a hunk). Category counts are indicative. Unpaired lines with no target-script content — code, maths, markup, metadata arriving or leaving — are categorised `code-or-markup`, not `addition`/`deletion`, so the omission taxonomy counts prose only.
 - **Identity** is resolved by e-mail and GitHub noreply handle only; display names are ignored. Unresolved authors fall to `ai-assisted` and should be reviewed in `commits.jsonl`.
+- **Git configuration** does not reach the artefacts: every git call runs with user and system configuration switched off and with colour, diff drivers and textconv, the diff algorithm, rename detection, blame's ignore-revs list path quoting, the big-file threshold, the diff order file and rename following fixed on the command line (`git.PINNED`), and `%aI` dates written with `+00:00` rather than `Z` for UTC whatever git's version, so a repository's own configuration cannot change the output either. Only the user's and system's `safe.directory` entries are carried over (read by git itself, includes followed and empty resets kept), because they decide whether git reads a repository at all, never what it prints. One residue: git reads attributes from the checkout, not from the scanned commit, so a `-diff` or `binary` attribute in `.git/info/attributes`, or in an untracked or locally modified working-tree `.gitattributes` (machine-local state, not configuration), still makes numstat report a document as binary, which zeroes `adds`/`dels` in `commits.jsonl`; prose metrics come from `-U0` diffs under `--text` and are unaffected.
 - **Pre-engine history** has no recorded engine version and lands in the `unrecorded` stratum; do not read its rates as the shipping engine's.
 
 ## Provenance of the method
