@@ -155,14 +155,17 @@ def test_override_report(tmp_path):
     # one commit in two documents' histories is one match
     for _ in range(2):
         ctx.classify(c("abcdef1" + "0" * 33), T, False)
-    # two distinct commits behind one prefix
-    ctx.classify(c("1234567" + "0" * 33), T, False)
-    ctx.classify(c("1234567" + "1" * 33), T, False)
+    # two distinct commits behind one prefix: reported, and the override decides neither,
+    # whichever is classified first
+    ctx.know_commits(["1234567" + "0" * 33, "1234567" + "1" * 33])
+    assert ctx.classify(c("1234567" + "0" * 33), T, False) != "seed"
+    assert ctx.classify(c("1234567" + "1" * 33), T, False) != "seed"
     # an override on a machine commit cannot apply
     ctx.classify(c("fedcba9" + "0" * 33, subject="[translation-sync] x"), T, False)
     report = ctx.override_report()
     assert not any("abcdef1" in ln for ln in report)
-    assert any(ln.startswith("override 1234567 matches 2 commits") for ln in report)
+    assert any(ln.startswith("override 1234567 matches 2 commits") and "is ignored" in ln for ln in report)
+    assert ctx.classify(c("abcdef1" + "0" * 33), T, False) == "seed"  # an unambiguous one still applies
     assert any(ln.startswith("override fedcba9 not applied") and "ai-sync" in ln for ln in report)
     assert "override 7777777 matches no commit in the scanned histories" in report
 

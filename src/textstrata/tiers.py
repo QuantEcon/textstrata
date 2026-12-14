@@ -42,6 +42,7 @@ class TierContext:
         self._agents = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.authors]
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
         self._roles = dict(self.cfg.people.roles)
+        self._known: set[str] = set()                   # every commit in the scanned histories
         self._seen: set[str] = set()                    # every commit classified
         self._shadowed: dict[str, set[str]] = {}        # override -> {sha, tier} rules 1-2 kept
         self._applied: set[str] = set()                 # overrides that decided a tier
@@ -84,25 +85,37 @@ class TierContext:
     def override_for(self, c: Commit) -> str | None:
         for prefix, tier in self.overrides.items():
             if c.sha.startswith(prefix):
+                # a prefix that names more than one commit names none: applying it
+                # would correct a commit nobody reviewed
+                if any(s != c.sha and s.startswith(prefix) for s in self._known | self._seen):
+                    return None
                 self._applied.add(prefix)
                 return tier
         return None
+
+    def know_commits(self, shas) -> None:
+        """Tell the context every commit in the scanned histories, before classifying.
+
+        Ambiguity of an override prefix is judged against these, so the answer
+        does not depend on the order documents are scanned in.
+        """
+        self._known.update(shas)
 
     def override_report(self) -> list[str]:
         """Scan-log lines for per-commit overrides that cannot apply as written.
 
         An override is reported when it matches no classified commit, more than
-        one distinct commit, or only commits that rules 1–2 keep. One commit
+        one distinct commit (it is then ignored), or only commits that rules 1–2 keep. One commit
         appearing in several documents' histories is one match.
         """
         lines = []
         for prefix in sorted(self.overrides):
-            matched = sorted(s for s in self._seen if s.startswith(prefix))
+            matched = sorted(s for s in self._known | self._seen if s.startswith(prefix))
             if not matched:
                 lines.append(f"override {prefix} matches no commit in the scanned histories")
             elif len(matched) > 1:
                 lines.append(f"override {prefix} matches {len(matched)} commits "
-                             f"({', '.join(m[:12] for m in matched)}); lengthen the prefix")
+                             f"({', '.join(m[:12] for m in matched)}) and is ignored; lengthen the prefix")
             elif prefix in self._shadowed and prefix not in self._applied:
                 lines.append(f"override {prefix} not applied: {', '.join(sorted(self._shadowed[prefix]))} "
                              "(machine and baseline rules cannot be overridden)")

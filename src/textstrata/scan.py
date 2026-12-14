@@ -187,8 +187,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
     for f in files:
-        hist = file_history(repo, f)
-        histories[f] = hist
+        histories[f] = file_history(repo, f)
+    # every scanned commit is known before any is classified: an ambiguous override is ignored
+    ctx.know_commits(c.sha for hist in histories.values() for c in hist)
+    for f in files:
+        hist = histories[f]
         t_sha, t_date = translation_moment(cfg, repo, prose, f, hist, log)
         revs: list[tuple[str, dict[str, str]]] | None = None  # state timeline, read on first sync
         before = True
