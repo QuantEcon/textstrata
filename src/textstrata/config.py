@@ -67,6 +67,9 @@ class ProseConfig:
     script_regex: str | None = None     # overrides `script`
     threshold: float = 0.05             # ratio that marks the translation moment
     punctuation_map: dict[str, str] = field(default_factory=dict)
+    # regexes (searched) marking an untranslated line as code whose label may be localised;
+    # empty by default: the tool assumes nothing about a project's markup or language
+    code_patterns: list[str] = field(default_factory=list)
 
     def pattern(self) -> re.Pattern[str]:
         if self.script_regex:
@@ -172,6 +175,15 @@ def load_config(path: str | Path) -> Config:
     prose = _sub(ProseConfig, raw.get("prose"), "prose")
     if prose.strategy == "script" and not prose.punctuation_map and prose.script == "Han":
         prose.punctuation_map = dict(HAN_PUNCT_MAP)
+    if prose.code_patterns is None:     # `code_patterns:` with every entry commented out
+        prose.code_patterns = []
+    if not isinstance(prose.code_patterns, list) or not all(isinstance(x, str) for x in prose.code_patterns):
+        raise ConfigError("prose.code_patterns must be a list of regex strings")
+    for pat in prose.code_patterns:
+        try:
+            re.compile(pat)
+        except re.error as e:
+            raise ConfigError(f"prose.code_patterns: bad regex {pat!r}: {e}") from None
     if prose.strategy not in ("script", "source-diff"):
         raise ConfigError(f"prose.strategy must be script or source-diff, got {prose.strategy!r}")
     if prose.strategy == "source-diff":

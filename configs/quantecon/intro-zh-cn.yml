@@ -9,6 +9,11 @@ prose:
   strategy: script
   script: Han
   threshold: 0.05
+  # lines marking an untranslated line as code whose label may be localised (Python lectures):
+  # keywords, plotting/array call prefixes, decorators and comments, fences, template braces,
+  # assignment and brackets
+  code_patterns: ['^\s*(import |from |def |class )', '^\s*(plt\.|ax\.|fig|np\.|pd\.)', '^\s*[@#]',
+                  '^\s*`{3}', '^\s*(\}\}|\{\{)', '[=\[\]]']
 baseline:
   strategy: script-jump
   overrides:

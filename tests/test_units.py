@@ -7,9 +7,14 @@ from textstrata.prose import Prose
 from textstrata.roster import Person, Roster
 from textstrata.tiers import TierContext
 
+# the QuantEcon reference configuration's code-line patterns
+QE_CODE = [r"^\s*(import |from |def |class )", r"^\s*(plt\.|ax\.|fig|np\.|pd\.)", r"^\s*[@#]",
+           r"^\s*`{3}", r"^\s*(\}\}|\{\{)", r"[=\[\]]"]
 
-def prose_han():
-    return Prose(ProseConfig(script="Han", punctuation_map={",": "，", ".": "。"}))
+
+def prose_han(code_patterns=None):
+    return Prose(ProseConfig(script="Han", punctuation_map={",": "，", ".": "。"},
+                             code_patterns=QE_CODE if code_patterns is None else code_patterns))
 
 
 def test_prose_ratio_and_lines():
@@ -145,6 +150,36 @@ def test_headings_and_links_are_prose_edits():
     assert categorise("See ![plot](fig.png) below.", "见下图![图](fig.png)。", p)[0] != "localise-code-label"
     assert categorise("label = 'x[0] wealth'", "label = 'x[0] 财富'", p)[0] == "localise-code-label"
     assert categorise("ax.set_title('[a](b)')", "ax.set_title('[甲](b)')", p)[0] == "localise-code-label"
+
+
+def test_code_patterns_from_config(tmp_path):
+    from pathlib import Path
+
+    import yaml
+    # the QuantEcon configs carry the reference list
+    root = Path(__file__).resolve().parent.parent / "configs" / "quantecon"
+    for name in ("intro-zh-cn.yml", "python-zh-cn.yml", "programming-zh-cn.yml"):
+        assert yaml.safe_load((root / name).read_text(encoding="utf-8"))["prose"]["code_patterns"] == QE_CODE
+    # the default is empty: with no patterns configured, no line is a code label
+    assert ProseConfig().code_patterns == []
+    unset = prose_han(ProseConfig().code_patterns)
+    for old, new in (("ax.set_xlabel('time')", "ax.set_xlabel('时间')"), ("# Update wealth", "# 更新财富"),
+                     ("label = 'wealth'", "label = '财富'"), ("## Overview", "## 概述")):
+        assert categorise(old, new, unset)[0] != "localise-code-label"
+    # a configured pattern brings the category back
+    assert categorise("label = 'wealth'", "label = '财富'", prose_han(["="]))[0] == "localise-code-label"
+    # validated at load
+    (tmp_path / ".git").mkdir()
+    p = tmp_path / "c.yml"
+    p.write_text(f"name: t\nrepo: {tmp_path}\nprose: {{code_patterns: ['(bad']}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="bad regex"):
+        load_config(p)
+    p.write_text(f"name: t\nrepo: {tmp_path}\nprose: {{code_patterns: 'np\\.'}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="list of regex strings"):
+        load_config(p)
+    # the key with every entry commented out means no patterns
+    p.write_text(f"name: t\nrepo: {tmp_path}\nprose:\n  code_patterns:\n  #  - 'np\\.'\n", encoding="utf-8")
+    assert load_config(p).prose.code_patterns == []
 
 
 def test_link_masking_edge_cases():

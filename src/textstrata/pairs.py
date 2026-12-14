@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from .prose import Prose
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-CODEISH = re.compile(r"^\s*(import |from |def |class |plt\.|ax\.|fig|np\.|pd\.|@|#|`{3}|\}\}|\{\{)|[=\[\]]")
 # A markdown heading of level 2+ (at most three leading spaces, as in CommonMark) is
 # prose structure, not code. A level-1 `# ` line is indistinguishable from a code
-# comment by the line alone and stays code-like; so does an indented `## ` comment.
+# comment by the line alone and is left to `prose.code_patterns`; so is an indented
+# `## ` comment.
 HEADING = re.compile(r"^ {0,3}#{2,6}\s")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
 # right after an identifier character (any script), `]` or `)` is indexing (`results[k](t)`,
@@ -75,11 +75,15 @@ def parse_hunks(diff_text: str) -> list[Hunk]:
     return hunks
 
 
-def is_codeish(line: str) -> bool:
-    """Whether an untranslated line looks like code or markup whose label could be localised."""
+def is_codeish(line: str, prose: Prose) -> bool:
+    """Whether an untranslated line looks like code or markup whose label could be localised.
+
+    The code patterns come from config (`prose.code_patterns`); with none, no line is.
+    """
     if HEADING.match(line):
         return False
-    return bool(CODEISH.search(mask_links(line)))
+    masked = mask_links(line)
+    return any(p.search(masked) for p in prose.code)
 
 
 def mask_links(line: str) -> str:
@@ -96,7 +100,7 @@ def categorise(old: str, new: str, prose: Prose) -> tuple[str, float]:
     o_p, n_p = prose.is_prose(old), prose.is_prose(new)
     sm = difflib.SequenceMatcher(None, old, new)
     sim = sm.ratio()
-    if not o_p and n_p and is_codeish(old):
+    if not o_p and n_p and is_codeish(old, prose):
         return "localise-code-label", sim
     if not o_p and not n_p:
         return "code-or-markup", sim
