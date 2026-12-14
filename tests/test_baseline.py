@@ -192,6 +192,35 @@ def test_unmatched_overrides_in_scan_log(engine_repo, tmp_path):
     assert shas["edit"][:7] not in text
 
 
+def test_ambiguous_override_ignored_in_scan(engine_repo, tmp_path, monkeypatch):
+    """A prefix shared with any other reachable commit decides nothing, and the log says so."""
+    import textstrata.scan as scan_mod
+    repo, shas = engine_repo
+    prefix = shas["edit"][:7]
+    ov = tmp_path / "ov.yml"
+    ov.write_text(f"overrides:\n  '{prefix}': human-editor\n", encoding="utf-8")
+
+    def tier_and_log(out):
+        cfg = make_cfg(repo)
+        cfg.overrides_file = str(ov)
+        log = tmp_path / f"{out}.txt"
+        with log.open("w", encoding="utf-8") as fh:
+            scan(cfg, tmp_path / out, log=fh)
+        rows = [json.loads(ln) for ln in (tmp_path / out / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+        return next(r["tier"] for r in rows if r["sha"] == shas["edit"]), log.read_text(encoding="utf-8")
+
+    tier, text = tier_and_log("plain")
+    assert tier == "human-editor" and prefix not in text
+    # a second reachable commit behind the same prefix (one no followed history contains,
+    # as a merge would be): colliding SHAs cannot be made to order, so it is supplied
+    twin = prefix + "0" * 33
+    real = scan_mod.all_commits
+    monkeypatch.setattr(scan_mod, "all_commits", lambda r: [*real(r), twin])
+    tier, text = tier_and_log("ambiguous")
+    assert tier != "human-editor"
+    assert f"override {prefix} matches 2 commits" in text and "is ignored" in text
+
+
 def test_baseline_override_outside_files_logged(engine_repo, tmp_path):
     repo, shas = engine_repo
     cfg = make_cfg(repo, overrides={"lectures/typo.md": shas["init"][:7]})

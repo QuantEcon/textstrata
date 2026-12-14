@@ -42,7 +42,7 @@ class TierContext:
         self._agents = [re.compile(p, re.IGNORECASE) for p in self.cfg.disclosure.authors]
         self._trailers = {t.lower() for t in self.cfg.disclosure.trailers}
         self._roles = dict(self.cfg.people.roles)
-        self._known: set[str] = set()                   # every commit in the scanned histories
+        self._known: set[str] = set()                   # every commit reachable from HEAD
         self._seen: set[str] = set()                    # every commit classified
         self._shadowed: dict[str, set[str]] = {}        # override -> {sha, tier} rules 1-2 kept
         self._applied: set[str] = set()                 # overrides that decided a tier
@@ -87,17 +87,17 @@ class TierContext:
             if c.sha.startswith(prefix):
                 # a prefix that names more than one commit names none: applying it
                 # would correct a commit nobody reviewed
-                if any(s != c.sha and s.startswith(prefix) for s in self._known | self._seen):
+                if any(s != c.sha and s.startswith(prefix) for s in self._known):
                     return None
                 self._applied.add(prefix)
                 return tier
         return None
 
     def know_commits(self, shas) -> None:
-        """Tell the context every commit in the scanned histories, before classifying.
+        """Tell the context every commit reachable from HEAD, before classifying.
 
-        Ambiguity of an override prefix is judged against these, so the answer
-        does not depend on the order documents are scanned in.
+        Ambiguity of an override prefix is judged against these alone, so the
+        answer does not depend on which commits are classified, or in what order.
         """
         self._known.update(shas)
 
@@ -105,17 +105,17 @@ class TierContext:
         """Scan-log lines for per-commit overrides that cannot apply as written.
 
         An override is reported when it matches no classified commit, more than
-        one distinct commit (it is then ignored), or only commits that rules 1–2 keep. One commit
-        appearing in several documents' histories is one match.
+        one commit reachable from HEAD (it is then ignored), or only commits that
+        rules 1–2 keep.
         """
         lines = []
         for prefix in sorted(self.overrides):
-            matched = sorted(s for s in self._known | self._seen if s.startswith(prefix))
-            if not matched:
-                lines.append(f"override {prefix} matches no commit in the scanned histories")
-            elif len(matched) > 1:
+            matched = sorted(s for s in self._known if s.startswith(prefix))
+            if len(matched) > 1:
                 lines.append(f"override {prefix} matches {len(matched)} commits "
                              f"({', '.join(m[:12] for m in matched)}) and is ignored; lengthen the prefix")
+            elif not any(s.startswith(prefix) for s in self._seen):
+                lines.append(f"override {prefix} matches no commit in the scanned histories")
             elif prefix in self._shadowed and prefix not in self._applied:
                 lines.append(f"override {prefix} not applied: {', '.join(sorted(self._shadowed[prefix]))} "
                              "(machine and baseline rules cannot be overridden)")

@@ -24,6 +24,7 @@ from .config import TIERS, Config, load_overrides
 from .git import (
     Commit,
     GitError,
+    all_commits,
     blame_lines,
     commit_meta,
     diff_u0,
@@ -186,12 +187,12 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
     histories: dict[str, list[Commit]] = {}
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
+    # an override prefix is ambiguous against every commit reachable from HEAD, known before
+    # any commit is classified (followed histories leave out merges, which blame can reach)
+    ctx.know_commits(all_commits(repo))
     for f in files:
-        histories[f] = file_history(repo, f)
-    # every scanned commit is known before any is classified: an ambiguous override is ignored
-    ctx.know_commits(c.sha for hist in histories.values() for c in hist)
-    for f in files:
-        hist = histories[f]
+        hist = file_history(repo, f)
+        histories[f] = hist
         t_sha, t_date = translation_moment(cfg, repo, prose, f, hist, log)
         revs: list[tuple[str, dict[str, str]]] | None = None  # state timeline, read on first sync
         before = True
