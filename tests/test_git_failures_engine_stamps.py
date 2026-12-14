@@ -108,10 +108,10 @@ def test_failed_git_diff_is_logged(repo, tmp_path, monkeypatch):
     repo, shas = repo
     real = scan_mod.diff_u0
 
-    def flaky(r, sha, path):
+    def flaky(r, sha, path, old_path=None):
         if sha == shas["sync"] and path == "lectures/b.md":
             raise GitError(f"git diff -U0 {sha}^ {sha} -- {path}: fatal: simulated")
-        return real(r, sha, path)
+        return real(r, sha, path, old_path)
 
     monkeypatch.setattr(scan_mod, "diff_u0", flaky)
     log = io.StringIO()
@@ -128,18 +128,59 @@ def failures(log):
     return [ln.strip() for ln in log.getvalue().splitlines() if "fatal" in ln]
 
 
-def test_failed_parent_blame_is_logged_on_rename_sync(repo, tmp_path):
-    # a sync that renames the document: the new path does not exist at the parent,
+def test_failed_parent_blame_is_logged(repo, tmp_path):
+    # a sync that restores a deleted document: the path does not exist at the parent,
     # so the overwrite blame there fails for real (no monkeypatch)
     repo, _shas = repo
-    git(repo, "mv", "lectures/b.md", "lectures/c.md")
-    sha = commit(repo, "[translation-sync] rename b", "2025-03-01T00:00:00+00:00")
+    git(repo, "rm", "-q", "lectures/b.md")
+    commit(repo, "Remove b", "2025-03-01T00:00:00+00:00")
+    write(repo, "lectures/b.md", "# 讲座乙\n\n乙的恢复段落。\n")
+    sha = commit(repo, "[translation-sync] restore b", "2025-03-10T00:00:00+00:00")
     log = io.StringIO()
     scan(make_cfg(repo), tmp_path / "out", log=log)
     got = failures(log)
     assert len(got) == 1
-    assert got[0].startswith(f"lectures/c.md @ {sha[:7]}: git blame ")
-    assert "no such path lectures/c.md" in got[0]
+    assert got[0].startswith(f"lectures/b.md @ {sha[:7]}: git blame ")
+    assert "no such path lectures/b.md" in got[0]
+
+
+B_LONG = "# 讲座乙\n\n乙的同步段落。\n\n第二段。\n\n第三段。\n\n第四段。\n\n第五段。\n"
+
+
+def rename_b_to_c(repo, msg, who=ENGINE):
+    """Expand b.md in a sync, then rename it to c.md and rewrite one prose line in one commit."""
+    write(repo, "lectures/b.md", B_LONG)
+    commit(repo, "[translation-sync] expand b", "2025-02-15T00:00:00+00:00")
+    git(repo, "mv", "lectures/b.md", "lectures/c.md")
+    write(repo, "lectures/c.md", B_LONG.replace("第三段。", "第三段已改写。"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", msg, date="2025-03-01T00:00:00+00:00", who=who)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_rename_sync_diffs_and_blames_the_previous_path(repo, tmp_path):
+    repo, _shas = repo
+    sha = rename_b_to_c(repo, "[translation-sync] rename b to c")
+    log = io.StringIO()
+    scan(make_cfg(repo), tmp_path / "out", log=log)
+    assert failures(log) == []
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    row = next(r for r in rows if r["document"] == "lectures/c.md" and r["sha"] == sha)
+    assert row["tier"] == "ai-sync"
+    # only the rewritten line counts, not the whole file
+    assert (row["prose_adds"], row["prose_dels"]) == (1, 1)
+    ow = json.loads((tmp_path / "out" / "overwrites.json").read_text(encoding="utf-8"))
+    # the replaced line was last written by the expanding sync
+    assert ow[sha]["documents"]["lectures/c.md"]["prose_deleted_by_prior_tier"] == {"ai-sync": 1}
+
+
+def test_rename_by_a_person_pairs_only_the_changed_line(repo, tmp_path):
+    repo, _shas = repo
+    sha = rename_b_to_c(repo, "Rename b to c", who=("Someone", "someone@example.org"))
+    scan(make_cfg(repo), tmp_path / "out", log=io.StringIO())
+    pairs = [json.loads(ln) for ln in (tmp_path / "out" / "pairs.jsonl").read_text(encoding="utf-8").splitlines()]
+    mine = [(p["before"], p["after"]) for p in pairs if p["sha"] == sha[:8]]
+    assert mine == [("第三段。", "第三段已改写。")]
 
 
 def test_failed_state_timeline_show_is_logged(repo, tmp_path):

@@ -142,7 +142,10 @@ def blame_lines(repo: Path, rev: str, path: str) -> list[tuple[str, int, str]]:
     return rows
 
 
-def diff_u0(repo: Path, sha: str, path: str) -> str:
+def diff_u0(repo: Path, sha: str, path: str, old_path: str | None = None) -> str:
+    """`path` changed by `sha`, against `old_path` at the parent when the commit renamed it."""
+    if old_path and old_path != path:
+        return run(repo, "diff", "-U0", f"{sha}^:{old_path}", f"{sha}:{path}")
     return run(repo, "diff", "-U0", f"{sha}^", sha, "--", path)
 
 
