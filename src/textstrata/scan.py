@@ -398,10 +398,11 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
         key = (r["engine_model"], r["engine_tool_version"])
         s = strata.setdefault(key, {"model": key[0] or "unrecorded",
                                     "tool_version": key[1] or "unrecorded",
-                                    "_shas": set(), "_first": r["date"],
+                                    "_shas": set(), "_rows": 0, "_first": r["date"],
                                     "prose_churn": 0, "prose_char_churn": 0,
                                     "overwrote_prose_by_prior_tier": Counter()})
         s["_shas"].add(r["sha"])
+        s["_rows"] += 1
         s["_first"] = min(s["_first"], r["date"], key=datetime.fromisoformat)
         s["prose_churn"] += r["prose_adds"] + r["prose_dels"]
         s["prose_char_churn"] += r["prose_chars_added"] + r["prose_chars_deleted"]
@@ -414,7 +415,8 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
             if key in strata:
                 strata[key]["overwrote_prose_by_prior_tier"].update(dd["prose_deleted_by_prior_tier"])
     engine_strata = [{"model": s["model"], "tool_version": s["tool_version"],
-                      "sync_commits": len(s["_shas"]), "prose_churn": s["prose_churn"],
+                      "sync_commits": len(s["_shas"]), "sync_documents": s["_rows"],
+                      "prose_churn": s["prose_churn"],
                       "prose_char_churn": s["prose_char_churn"],
                       "overwrote_prose_by_prior_tier": dict(s["overwrote_prose_by_prior_tier"])}
                      for _key, s in sorted(strata.items(),

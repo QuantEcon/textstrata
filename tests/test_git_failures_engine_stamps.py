@@ -86,6 +86,24 @@ def test_per_document_engine_stamp(repo, tmp_path):
     assert strata[("beta", "2.1")]["overwrote_prose_by_prior_tier"] == {"ai-initial": 1}
 
 
+def test_strata_sync_counts(repo, tmp_path):
+    # a second sync touches a.md only; its record is the one last in force (alpha 1.1)
+    repo, shas = repo
+    write(repo, "lectures/a.md", "# 讲座甲\n\n甲的第二次同步。\n")
+    sync2 = commit(repo, "[translation-sync] a again", "2025-03-01T00:00:00+00:00")
+    run = scan(make_cfg(repo), tmp_path / "out", log=io.StringIO())
+    strata = {(s["model"], s["tool_version"]): s for s in run["engine_strata"]}
+    assert {k: (s["sync_commits"], s["sync_documents"]) for k, s in strata.items()} == {
+        ("alpha", "1.1"): (2, 2), ("beta", "2.1"): (1, 1)}
+    rows = [json.loads(ln) for ln in (tmp_path / "out" / "commits.jsonl").read_text(encoding="utf-8").splitlines()]
+    syncs = [r for r in rows if r["tier"] == "ai-sync"]
+    assert {r["sha"] for r in syncs} == {shas["sync"], sync2}
+    # sync_commits counts the two-engine sync in both strata: 3 for 2 sync commits
+    assert sum(s["sync_commits"] for s in strata.values()) == 3
+    # sync_documents is additive: it totals the ai-sync rows
+    assert sum(s["sync_documents"] for s in strata.values()) == len(syncs) == 3
+
+
 def test_failed_git_show_is_logged(repo, tmp_path, monkeypatch):
     repo, shas = repo
     real = git_mod._show_cached

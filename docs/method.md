@@ -56,8 +56,9 @@ Each `ai-sync` commit is stamped (`engine_model`, `engine_tool_version` in `comm
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's work per version (`engine_strata`: sync commits, prose and character churn, overwritten
-prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
+the machine's work per version (`engine_strata`: sync commits, sync document-rows, prose and character
+churn, overwritten prose by prior tier), in order of first appearance, and `overwrites.json` entries carry
+the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
@@ -65,7 +66,12 @@ stay distinguishable.
 A sync that touches several documents is stamped per document, from each document's own state file:
 `overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
 first document's, kept for compatibility), and `engine_strata` credits each document's overwritten prose
-to that document's version. State files are matched by file name (`<state_dir>/<name>.yml`), not by
+to that document's version. Two counts of sync work are given per stratum. `sync_commits` is the number
+of distinct sync commits with at least one document stamped with that version, so a sync whose documents
+carry different records is counted once in each stratum it spans, and the strata's `sync_commits` can sum
+to more than the number of sync commits. `sync_documents` is the number of (document, sync commit) rows
+stamped with that version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so
+`sync_documents` sums across strata to the total number of `ai-sync` rows. State files are matched by file name (`<state_dir>/<name>.yml`), not by
 path, so two documents with one name in different folders share a record, and a renamed document is
 looked up under its current name only: if no state file carries that name (the engine kept the old one),
 all of the document's syncs read `unrecorded`, not only those after the rename.
