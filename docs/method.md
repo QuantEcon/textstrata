@@ -58,11 +58,19 @@ Each `ai-sync` commit is stamped (`engine_model`, `engine_tool_version` in `comm
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's work per version (`engine_strata`: sync commits, prose and character churn, overwritten
-prose by prior tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
+the machine's work per version (`engine_strata`: sync commits, sync document-rows, prose and character
+churn, overwritten prose by prior tier), in order of first appearance, and `overwrites.json` entries carry
+the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
 stay distinguishable.
+
+Two counts of sync work are given per stratum. `sync_commits` is the number of distinct sync commits
+with at least one document stamped with that version, so a sync whose documents carry different records
+is counted once in each stratum it spans, and the strata's `sync_commits` can sum to more than the number
+of sync commits. `sync_document_rows` is the number of (document, sync commit) rows stamped with that
+version; every `ai-sync` row in `commits.jsonl` falls in exactly one stratum, so `sync_document_rows` sums
+across strata to the total number of `ai-sync` rows.
 
 A sync that touches several documents is stamped per document, from each document's own state file:
 `overwrites.json` carries the stamp on every document entry (the top-level stamp on each sync is the
