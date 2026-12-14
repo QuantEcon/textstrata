@@ -180,9 +180,16 @@ def test_overrides_file_shapes(tmp_path):
     # every entry commented out: no overrides, not a crash
     ov.write_text("overrides:\n  # 8b97f8a: seed\n", encoding="utf-8")
     assert load_overrides(cfg) == {}
+    ov.write_text("", encoding="utf-8")
+    assert load_overrides(cfg) == {}
     ov.write_text("overrides: [8b97f8a]\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="must be a mapping"):
         load_overrides(cfg)
+    # malformed but falsy values are errors too, not a silently empty overrides file
+    for text in ("overrides: []\n", "overrides: false\n", "overrides: 0\n", "[]\n", "false\n", "0\n"):
+        ov.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError, match="must be a mapping"):
+            load_overrides(cfg)
     # nested prefixes would match one commit and only one could apply
     ov.write_text("overrides:\n  fbe627f: seed\n  fbe627f72: human-editor\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="fbe627f is a prefix of override fbe627f72"):

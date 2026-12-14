@@ -188,8 +188,10 @@ def scan(cfg: Config, out_dir: Path, log=sys.stderr) -> dict:
 
     # ---- pass 1: history, translation moment, tiers ---------------------------------
     # an override prefix is ambiguous against every commit reachable from HEAD, known before
-    # any commit is classified (followed histories leave out merges, which blame can reach)
-    ctx.know_commits(all_commits(repo))
+    # any commit is classified (followed histories leave out merges, which blame can reach);
+    # without per-commit overrides there is nothing to judge, so the history is not walked
+    if ctx.overrides:
+        ctx.know_commits(all_commits(repo))
     for f in files:
         hist = file_history(repo, f)
         histories[f] = hist

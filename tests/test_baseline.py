@@ -221,6 +221,19 @@ def test_ambiguous_override_ignored_in_scan(engine_repo, tmp_path, monkeypatch):
     assert f"override {prefix} matches 2 commits" in text and "is ignored" in text
 
 
+def test_history_not_walked_without_overrides(engine_repo, tmp_path, monkeypatch):
+    """Ambiguity needs every reachable commit only when there are per-commit overrides."""
+    import textstrata.scan as scan_mod
+    repo, _shas = engine_repo
+
+    def refuse(_repo):
+        raise AssertionError("all_commits walked without per-commit overrides")
+
+    monkeypatch.setattr(scan_mod, "all_commits", refuse)
+    with open(os.devnull, "w") as devnull:
+        scan(make_cfg(repo), tmp_path / "out", log=devnull)
+
+
 def test_baseline_override_outside_files_logged(engine_repo, tmp_path):
     repo, shas = engine_repo
     cfg = make_cfg(repo, overrides={"lectures/typo.md": shas["init"][:7]})

@@ -212,10 +212,14 @@ def load_overrides(cfg: Config) -> dict[str, str]:
     p = cfg.resolve(cfg.overrides_file)
     if p is None:
         return {}
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if raw is None:   # an empty file; `[]`, `false` or `0` are errors, not "no overrides"
+        raw = {}
     if not isinstance(raw, dict):
         raise ConfigError(f"{p}: must be a mapping of SHA prefix -> tier (optionally under `overrides:`)")
-    entries = raw.get("overrides", raw) or {}   # `overrides:` with every entry commented out
+    entries = raw.get("overrides", raw)
+    if entries is None:   # `overrides:` with every entry commented out
+        entries = {}
     if not isinstance(entries, dict):
         raise ConfigError(f"{p}: `overrides` must be a mapping of SHA prefix -> tier")
     out: dict[str, str] = {}
