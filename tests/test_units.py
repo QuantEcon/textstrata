@@ -124,6 +124,46 @@ def test_baseline_strategy_validated(tmp_path):
     assert load_config(p).baseline.strategy == "state-file"
 
 
+def test_headings_and_links_are_prose_edits():
+    p = prose_han()
+    # a translated heading is a prose edit, not a localised code label
+    assert categorise("## Overview", "## 概述", p)[0] not in ("localise-code-label", "code-or-markup")
+    assert categorise("### Exercises", "### 练习", p)[0] not in ("localise-code-label", "code-or-markup")
+    # a sentence with a markdown link (brackets, `=` in the URL) likewise
+    assert categorise("See [the docs](https://example.org/?a=1) for more.", "参见[文档](https://example.org/?a=1)。",
+                      p)[0] not in ("localise-code-label", "code-or-markup")
+    # code-like lines are still localised code labels: a code comment (`# ` at level 1
+    # is read as a comment), indexing and assignment outside a link
+    assert categorise("# Update wealth", "# 更新财富", p)[0] == "localise-code-label"
+    assert categorise("    # Update wealth", "    # 更新财富", p)[0] == "localise-code-label"
+    # an indented `## ` line is a code comment, not a heading (CommonMark allows 0-3 spaces)
+    assert categorise("    ## Draw the plot", "    ## 画图", p)[0] == "localise-code-label"
+    assert categorise("\t## helper", "\t## 辅助函数", p)[0] == "localise-code-label"
+    assert categorise("   ## Overview", "   ## 概述", p)[0] != "localise-code-label"
+    # an indexed call is not a link: its brackets still mark code
+    assert categorise("results[k](t)", "results[k](t)  # 计算", p)[0] == "localise-code-label"
+    assert categorise("See ![plot](fig.png) below.", "见下图![图](fig.png)。", p)[0] != "localise-code-label"
+    assert categorise("label = 'x[0] wealth'", "label = 'x[0] 财富'", p)[0] == "localise-code-label"
+    assert categorise("ax.set_title('[a](b)')", "ax.set_title('[甲](b)')", p)[0] == "localise-code-label"
+
+
+def test_link_masking_edge_cases():
+    p = prose_han()
+    # a destination with balanced parentheses is consumed whole, leaving no `?lang=en)` tail
+    assert categorise("See [the guide](https://example.org/Guide_(v2)?lang=en).",
+                      "参见[指南](https://example.org/Guide_(v2)?lang=en)。", p)[0] != "localise-code-label"
+    assert categorise(r"See [it](https://example.org/a\)b=1).", r"见[此](https://example.org/a\)b=1)。",
+                      p)[0] != "localise-code-label"
+    # indexing after a non-ASCII identifier is not a link
+    assert categorise("α[k](t)", "α[k](t)  # 计算", p)[0] == "localise-code-label"
+    # a masked leading link does not expose the next word to anchored patterns
+    assert categorise("[Download](https://example.org/file) from the project page.",
+                      "从项目页面[下载](https://example.org/file)。", p)[0] != "localise-code-label"
+    # link-shaped text inside a string literal in code is string content, not a link
+    assert categorise("print('[a](b)')", "print('[甲](b)')", p)[0] == "localise-code-label"
+    assert categorise('print(f"[x](y)")', 'print(f"[甲](y)")', p)[0] == "localise-code-label"
+
+
 def test_ai_disclosure_precedence(tmp_path):
     ctx = make_ctx(tmp_path)
     ctx.cfg.disclosure.trailers = ["AI-Assisted", "Assisted-by"]
