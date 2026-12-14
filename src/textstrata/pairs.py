@@ -22,8 +22,16 @@ CODEISH = re.compile(r"^\s*(import |from |def |class |plt\.|ax\.|fig|np\.|pd\.|@
 # comment by the line alone and stays code-like; so does an indented `## ` comment.
 HEADING = re.compile(r"^ {0,3}#{2,6}\s")
 # Inline links and images: their brackets (and any `=` in the URL) are not code. A `[`
-# right after an identifier character, `]` or `)` is indexing (`results[k](t)`), not a link.
-MD_LINK = re.compile(r"(?<![A-Za-z0-9_\])])!?\[[^\]\n]*\]\([^)\n]*\)")
+# right after an identifier character (any script), `]` or `)` is indexing (`results[k](t)`,
+# `α[k](t)`), not a link. The destination may hold escaped parentheses and one level of
+# balanced ones (`Guide_(v2)`).
+MD_LINK = re.compile(r"(?<![\w\])])!?\[[^\]\n]*\]\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)")
+# A quoted string in code position (after `(`, `=`, `[`, `{`): link-shaped text inside it is
+# string content (`print('[a](b)')`), not a markdown link, and is left for the code patterns.
+CODE_STRING = re.compile(r"""[(=\[{]\s*[rbfuRBFU]{0,2}(['"])(?:\\.|(?!\1)[^\\\n])*\1""")
+# A link is masked, not deleted, so a word after a leading link (`[Download](u) from ...`)
+# does not become the start of the line for anchored patterns.
+LINK_MASK = "\ufffc"
 PUNCT_ONLY = re.compile(r"[\d\s.,，。%$()（）:：;；*#\-—>]*")
 
 CATEGORIES = ("terminology", "fluency", "retranslation", "addition", "deletion",
@@ -71,7 +79,17 @@ def is_codeish(line: str) -> bool:
     """Whether an untranslated line looks like code or markup whose label could be localised."""
     if HEADING.match(line):
         return False
-    return bool(CODEISH.search(MD_LINK.sub("", line)))
+    return bool(CODEISH.search(mask_links(line)))
+
+
+def mask_links(line: str) -> str:
+    """Replace inline links and images with LINK_MASK, except inside a quoted string in code."""
+    strings = [m.span() for m in CODE_STRING.finditer(line)]
+
+    def mask(m: re.Match) -> str:
+        inside = any(a <= m.start() < b for a, b in strings)
+        return m.group(0) if inside else LINK_MASK
+    return MD_LINK.sub(mask, line)
 
 
 def categorise(old: str, new: str, prose: Prose) -> tuple[str, float]:
