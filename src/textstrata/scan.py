@@ -199,22 +199,22 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str, hist: list
 
     A `baseline.overrides` entry wins regardless of strategy: it is the reviewed
     correction for a document whose history defeats the rule. One whose prefix
-    matches several commits of the history is ignored, and the strategy decides.
+    matches no commit of the history, or several, is ignored, and the strategy decides.
     """
     forced = cfg.baseline.overrides.get(f)
     if forced:
         matched = {c.sha: c.date for c in hist if c.sha.startswith(forced)}
         if len(matched) == 1:
             return next(iter(matched.items()))
+        # a prefix that names no commit of the history, or several, names none: the reviewed
+        # correction is unreadable, so the configured strategy decides as if it were not there
         if not matched:
-            print(f"  {f}: baseline override {forced} matches no commit in its history; "
-                  "treated as untranslated", file=log)
-            return None, None
-        # a prefix that names several commits names none: the reviewed correction is
-        # unreadable, so the configured strategy decides as if it were not there
-        print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
-              f"({', '.join(m[:12] for m in sorted(matched))}) and is ignored; "
-              f"the {cfg.baseline.strategy} rule decides; lengthen the prefix", file=log)
+            print(f"  {f}: baseline override {forced} matches no commit in its history and is ignored; "
+                  f"the {cfg.baseline.strategy} rule decides; correct the prefix", file=log)
+        else:
+            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+                  f"({', '.join(m[:12] for m in sorted(matched))}) and is ignored; "
+                  f"the {cfg.baseline.strategy} rule decides; lengthen the prefix", file=log)
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log, taken)
     for c in hist:  # script-jump
@@ -229,7 +229,7 @@ def _state_file_moment(cfg: Config, repo: Path, f: str, hist: list[Commit], log,
     if not st_hist:
         state_path = cfg.machine.state_dir.rstrip("/") + "/" + Path(f).name + ".yml"  # type: ignore[union-attr]
         print(f"  {f}: no state file at {state_path}; untranslated under state-file "
-              "(a baseline.overrides entry corrects this)", file=log)
+              "(a baseline.overrides entry that matches one commit corrects this)", file=log)
         return None, None
     first = st_hist[0][1]
     for c in hist:

@@ -114,11 +114,17 @@ def test_override_beats_state_file(engine_repo):
     assert sha == shas["c_doc"] and same_instant(date, "2026-05-01T09:00:00+00:00")
 
 
-def test_override_without_match_warns(engine_repo, capsys):
-    repo, _shas = engine_repo
+def test_override_without_match_is_ignored(engine_repo, capsys):
+    repo, shas = engine_repo
+    # an override that matches no commit is ignored and reported: the state-file rule decides
     cfg = make_cfg(repo, overrides={"lectures/a.md": "deadbeef"})
-    assert moment(cfg, repo, "lectures/a.md") == (None, None)
-    assert "matches no commit" in capsys.readouterr().err
+    assert moment(cfg, repo, "lectures/a.md")[0] == shas["init"]
+    err = capsys.readouterr().err
+    assert "baseline override deadbeef matches no commit in its history and is ignored" in err
+    assert "state-file rule decides" in err
+    # where the rule finds no moment either, the document is untranslated as with no override
+    cfg = make_cfg(repo, overrides={"lectures/c.md": "deadbeef"})
+    assert moment(cfg, repo, "lectures/c.md") == (None, None)
 
 
 def test_ambiguous_baseline_override_is_ignored(engine_repo, capsys):
@@ -139,6 +145,24 @@ def test_ambiguous_baseline_override_is_ignored(engine_repo, capsys):
     err = capsys.readouterr().err
     assert f"baseline override {prefix} matches 2 commits" in err and "is ignored" in err
     assert "state-file rule decides" in err
+
+
+def test_ignored_baseline_override_falls_back_to_the_configured_strategy(engine_repo, capsys):
+    """c.md has no state file: state-file finds no moment, script-jump finds its first commit."""
+    from dataclasses import replace
+    repo, shas = engine_repo
+    hist = file_history(repo, "lectures/c.md")
+    prose = Prose(ProseConfig())
+    prefix = shas["c_doc"][:7]
+    twin = replace(hist[0], sha=prefix + "0" * 33)
+    for override, history in (("deadbeef", hist), (prefix, [*hist, twin])):   # unmatched, ambiguous
+        cfg = make_cfg(repo, overrides={"lectures/c.md": override})
+        capsys.readouterr()
+        assert translation_moment(cfg, repo, prose, "lectures/c.md", history, sys.stderr) == (None, None)
+        assert "is ignored; the state-file rule decides" in capsys.readouterr().err
+        cfg.baseline.strategy = "script-jump"
+        assert translation_moment(cfg, repo, prose, "lectures/c.md", history, sys.stderr)[0] == shas["c_doc"]
+        assert "is ignored; the script-jump rule decides" in capsys.readouterr().err
 
 
 def test_engine_version_at(engine_repo):
