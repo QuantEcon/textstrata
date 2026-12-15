@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev]"
-      - run: ruff check src tests
+      - run: pip install -e ".[dev,site]"
+      - run: ruff check src tests site
       - run: pytest -q
   regression:
     # the 2026-08-04 study, reproduced on a pinned checkout of lecture-intro.zh-cn
