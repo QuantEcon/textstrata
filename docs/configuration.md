@@ -89,7 +89,7 @@ Every SHA in an overrides file key and in `baseline.overrides` is a prefix of **
 An entry that cannot apply is named in the scan log, never silently ignored:
 
 - a per-commit override that matches no commit in the scanned histories, or more than one commit reachable from `HEAD` (the override is then **ignored**, since it does not say which commit was reviewed; every reachable commit counts, merges and commits to other files included, so the answer does not depend on which documents are scanned), or only commits that the machine and baseline rules keep;
-- a `baseline.overrides` entry that matches no commit in its document's history (the document is then untranslated) or more than one (the newest is used).
+- a `baseline.overrides` entry that matches no commit in its document's history, or more than one: the entry is then **ignored**, as an ambiguous per-commit override is, and the configured baseline strategy decides the document's translation moment as if the entry were not there;
 - a `baseline.overrides` entry for a document that is not among the scanned `files` (a typo, a renamed or deleted document); it is ignored.
 
 Lengthen an ambiguous prefix; delete or correct an unmatched one.

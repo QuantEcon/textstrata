@@ -59,6 +59,9 @@ First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-
   and an override matching no commit, or only commits the machine and baseline rules keep, is named in the
   scan log. A per-commit override whose prefix matches more than one commit reachable from `HEAD` is
   **ignored** and reported.
+- A `baseline.overrides` entry whose prefix matches no commit of its document's history, or more than one, is
+  likewise ignored and reported, and the configured baseline strategy decides; before, an unmatched entry left
+  the document untranslated and an ambiguous one used the newest match.
 
 ### Edit categories
 - Translated headings (`##` and deeper) and sentences containing markdown links are categorised as prose
