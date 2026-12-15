@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-15
 
 First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-driven package.
 
@@ -9,6 +9,8 @@ First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-
 - New guides: `docs/getting-started.md` (install, first config, roster, scan, reading the results) and `docs/artefacts.md` (every artefact, field by field). The README links them and shows the reference run with the human tiers.
 - A project page with a live demo, published with the rendered docs by a `Pages` workflow from `site/` (`python site/build.py`; optional dependency group `site`). The demo data is by tier and category only and is regenerated with `site/make_demo_data.py`.
 - Status is now alpha.
+- A `Release` workflow: pushing a tag `vX.Y.Z` checks it against the package version, builds, publishes to PyPI by trusted publishing and creates the GitHub release from this file (`RELEASING.md`).
+- The regression fixture no longer carries its unused `by` column, which named who committed each lecture's translation.
 
 ### Scan and method
 - Config-driven scan of one target repository: provenance tiers by documented precedence, prose-only blame,
