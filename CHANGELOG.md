@@ -4,6 +4,12 @@
 
 First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-driven package.
 
+### Documentation and site
+
+- New guides: `docs/getting-started.md` (install, first config, roster, scan, reading the results) and `docs/artefacts.md` (every artefact, field by field). The README links them and shows the reference run with the human tiers.
+- A project page with a live demo, published with the rendered docs by a `Pages` workflow from `site/` (`python site/build.py`; optional dependency group `site`). The demo data is by tier and category only and is regenerated with `site/make_demo_data.py`.
+- Status is now alpha.
+
 ### Scan and method
 - Config-driven scan of one target repository: provenance tiers by documented precedence, prose-only blame,
   edit pairs and recurring substitutions, overwrite analysis, derived review state, freshness from state files.

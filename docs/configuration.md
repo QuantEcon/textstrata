@@ -1,6 +1,8 @@
 # Configuration
 
-One YAML file per target repository. Relative paths resolve against the config file's directory.
+*Every key of a textstrata config, the people roster and the overrides files.*
+
+One YAML file per target repository. Relative paths resolve against the config file's directory. For a first config, start from [Getting started](getting-started.md).
 
 ```yaml
 name: lecture-intro.zh-cn          # label used in artefacts
@@ -26,7 +28,7 @@ machine:
   state_dir: .translate/state      # optional: per-document state files (freshness, provenance)
   require_state_change: false      # when true, a sync must also touch state_dir to count
 disclosure:
-  trailers: [AI-Assisted]          # commit trailers that mark AI assistance (read from git's trailer block)
+  trailers: [AI-Assisted, Assisted-by]   # commit trailers that mark AI assistance (default [AI-Assisted])
   negatives: [none]                # trailer values that disclose nothing (case-insensitive; default [none])
   authors: ['copilot-swe-agent']   # AI coding agents: ai-assisted, never ai-sync
   coauthors: []                    # regexes on the e-mail (or bare handle) of a Co-authored-by line

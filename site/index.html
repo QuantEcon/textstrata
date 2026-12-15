@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>textstrata: read the layers in your text</title>
+<meta name="description" content="textstrata reads a repository's git history and shows who wrote the prose a reader sees (the machine's first draft, a re-sync, an editor, a translator) and what kind of edits were made to it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="ribbon" href="#status" aria-label="Status: alpha"><span>Alpha</span></a>
+
+<header class="top">
+  <a class="brand" href="./">text<span class="strata-text">strata</span></a>
+  <nav aria-label="Site">
+    <a href="docs/getting-started.html">Get started</a>
+    <a href="docs/method.html">Method</a>
+    <a href="docs/configuration.html">Configuration</a>
+    <a href="docs/artefacts.html">Artefacts</a>
+    <a href="https://github.com/QuantEcon/textstrata">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>text<span class="strata-text">strata</span></h1>
+      <p class="tag">Read the layers in your text.</p>
+      <p class="lede">A machine drafts. People edit. The machine re-syncs. Every commit leaves a layer. textstrata reads a repository's git history and tells you whose words the reader sees today, what reviewers changed, and what the next re-sync wiped out.</p>
+      <div class="cta">
+        <a class="btn primary" href="docs/getting-started.html">Get started</a>
+        <a class="btn" href="#shelf">See a real corpus</a>
+      </div>
+    </div>
+    <div class="rig" id="rig" aria-label="One lecture's prose, commit by commit">
+      <div class="cap">Core sample · one real lecture, commit by commit</div>
+      <div class="doc" id="rig-doc">&nbsp;</div>
+      <div class="body">
+        <div class="core" id="core" role="img"></div>
+        <div>
+          <div class="when" id="rig-when">&nbsp;</div>
+          <div class="what" id="rig-what">&nbsp;</div>
+          <div class="tally" id="rig-tally"></div>
+        </div>
+      </div>
+      <div class="scrub">
+        <button id="rig-play" aria-label="Play">▶</button>
+        <input id="rig-range" type="range" min="0" max="0" value="0" aria-label="Commit">
+        <span class="step" id="rig-step"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <div class="eyebrow">Two questions for every change</div>
+    <h2>Who made it, and what kind of change was it?</h2>
+    <p class="sub">The two answers are kept apart, so a translator's fix to a code comment counts as a translator's work and as formatting, with no special case.</p>
+    <div class="axes">
+      <div class="card">
+        <h3>Who: the provenance tier</h3>
+        <p>Assigned to each commit by rule, in a documented order. Content comes before authorship: a machine draft committed under a person's name is still machine. People are matched by e-mail and handle on a roster, never by display name.</p>
+        <div class="chips" id="tier-chips"></div>
+      </div>
+      <div class="card">
+        <h3>What: the edit category</h3>
+        <p>Each diff is split into before and after line pairs, and each pair is categorised by a string rule. Only prose lines are measured, so code and maths that pass through translation untouched do not swamp the result.</p>
+        <div class="chips" id="cat-chips"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="shelf">
+  <div class="wrap">
+    <div class="eyebrow">A shelf of cores</div>
+    <h2>48 lectures, each one a cross-section.</h2>
+    <p class="sub">QuantEcon's <code>lecture-intro.zh-cn</code>, scanned at one commit. Every column is a translated lecture: its height is its prose, its bands are who last wrote each line. Hover or tab through them.</p>
+    <div class="ctl">Sort by
+      <button data-sort="s" aria-pressed="true">first draft surviving</button>
+      <button data-sort="h" aria-pressed="false">human share</button>
+      <button data-sort="p" aria-pressed="false">size</button>
+      <button data-sort="d" aria-pressed="false">name</button>
+    </div>
+    <div class="shelf-scroll"><div class="shelf" id="shelf-row"></div></div>
+    <div class="readout" id="readout" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <div class="eyebrow">What it tells you</div>
+    <h2>Four numbers the commit log was hiding.</h2>
+    <p class="sub">All from the same scan, all traceable to commits.</p>
+    <div class="stats" id="stats"></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="eyebrow">What reviewers fix</div>
+    <h2>Every edit, sorted and attributed.</h2>
+    <p class="sub">Pick a category to read real edits from the corpus, with the changed characters marked.</p>
+    <div class="two">
+      <div>
+        <div class="bars" id="cats"></div>
+        <div class="legend" id="cat-legend" style="margin-top:1rem"></div>
+        <p class="note" style="margin-top:1.2rem">Pairing lines inside a rewritten paragraph is by similarity, so counts are indicative. Whether an edit changed the meaning is left to a person.</p>
+      </div>
+      <div id="pairs" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <div class="eyebrow">Corrections that keep coming back</div>
+    <h2>If reviewers fix it twenty times, teach the engine once.</h2>
+    <p class="sub">Inside terminology and fluency edits, textstrata pulls out the short replacement that was made and counts it across the corpus. The frequent ones belong in a glossary or a prompt rule.</p>
+    <div class="subs" id="subs" lang="zh-Hans"></div>
+    <p class="note" style="margin-top:1.2rem" id="subs-note"></p>
+  </div>
+</section>
+
+<section class="band" id="start">
+  <div class="wrap">
+    <div class="eyebrow">Try it</div>
+    <h2>Three commands, no network, no model calls.</h2>
+    <p class="sub">textstrata is plain git plumbing and one small dependency. The same checkout and config always give the same artefacts.</p>
+    <div class="two">
+      <div class="copyable">
+        <button data-copy="qs">Copy</button>
+<pre id="qs"><span class="c"># not on PyPI yet</span>
+<span class="p">$</span> pip install git+https://github.com/QuantEcon/textstrata
+<span class="p">$</span> textstrata scan my-lectures.yml -o out
+<span class="p">$</span> textstrata summary out</pre>
+        <p class="note">A scan writes <code>run.json</code>, <code>documents.json</code>, <code>commits.jsonl</code>, <code>pairs.jsonl</code>, <code>substitutions.csv</code> and <code>overwrites.json</code>. Dashboards and reports read those; textstrata renders nothing itself.</p>
+      </div>
+<pre><span class="c"># my-lectures.yml</span>
+name: my-lectures.zh-cn
+repo: ../my-lectures.zh-cn
+files: "lectures/*.md"
+prose:
+  script: Han
+baseline:
+  strategy: script-jump
+machine:
+  bots: ['\[bot\]']
+  sync: ['\[translation-sync\]']
+people:
+  roster: ../team/reviewers.yml</pre>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <div class="eyebrow">Honest limits</div>
+    <h2>What the numbers cannot say.</h2>
+    <p class="sub">Git remembers a great deal, but not everything.</p>
+    <ul class="limits">
+      <li><b>Squash merges hide work</b><span>Human cleanup inside a machine-drafted pull request is invisible, so the first draft means "as landed" and human effort is a lower bound.</span></li>
+      <li><b>Blame is by line</b><span>Change one character and the whole line is yours. Human shares by line are an upper bound, which is why churn is also counted in characters.</span></li>
+      <li><b>No roster, no humans</b><span>Nobody is assumed to be human. An author who is not on the roster counts as AI-assisted.</span></li>
+      <li><b>Scripts, for now</b><span>Prose is found by its script, which suits Chinese, Arabic or Malayalam. Latin-script targets such as French need a strategy that is planned, not built.</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="status">
+  <div class="wrap">
+    <div class="eyebrow">Status: alpha</div>
+    <h2>Built for QuantEcon's translated lectures. General by design.</h2>
+    <p class="sub">The method is established and reproduced on a pinned checkout in CI. No release has been tagged, and the configuration surface may still move. Nothing in the core is specific to translation: any repository where an AI drafts and people curate has the same strata.</p>
+    <div class="doclinks">
+      <a href="docs/getting-started.html" style="--c:var(--t0)"><b>Getting started</b><span>Install, describe a repository, scan it, read the results.</span></a>
+      <a href="docs/method.html" style="--c:var(--t1)"><b>Method</b><span>How history becomes metrics, rule by rule, and every known limit.</span></a>
+      <a href="docs/configuration.html" style="--c:var(--t2)"><b>Configuration</b><span>Every key, the people roster and the overrides files.</span></a>
+      <a href="docs/artefacts.html" style="--c:var(--t3)"><b>Artefacts</b><span>What a scan writes, field by field.</span></a>
+      <a href="docs/changelog.html" style="--c:var(--t4)"><b>Changelog</b><span>What has changed on the way to 0.1.0.</span></a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>textstrata is MIT licensed. © QuantEcon.</span>
+    <span id="foot-data"></span>
+  </div>
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>
