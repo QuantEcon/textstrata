@@ -5,4 +5,4 @@ Classifies every change to every document by *who* (provenance tier) and
 per-corpus metrics: composition, baseline survival, derived review state,
 human churn, what the machine overwrote, what editors fix.
 """
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"

@@ -32,6 +32,9 @@ Homepage = "https://quantecon.github.io/textstrata/"
 Repository = "https://github.com/QuantEcon/textstrata"
 Issues = "https://github.com/QuantEcon/textstrata/issues"
 
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/docs", "/configs", "/site", "/README.md", "/CHANGELOG.md", "/LICENSE", "/AGENTS.md"]
+
 [tool.hatch.version]
 path = "src/textstrata/__init__.py"
 

@@ -1,0 +1,57 @@
+name: Release
+# Pushing a tag vX.Y.Z builds the package, publishes it to PyPI by trusted publishing (no token is
+# stored; the PyPI project must list this workflow and the `pypi` environment as a publisher), and
+# creates the GitHub release with that version's changelog section as its notes.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine -e ".[dev]"
+      - name: The tag must match the package version
+        run: test "v$(python -c 'import textstrata; print(textstrata.__version__)')" = "$GITHUB_REF_NAME"
+      - run: ruff check src tests site
+      - run: pytest -q
+      - run: python -m build
+      - run: twine check dist/*
+      - name: Release notes from the changelog
+        run: python .github/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist/
+            notes.md
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
