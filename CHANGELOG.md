@@ -43,6 +43,12 @@ First release: a port of the 2026-08-04 lecture-intro.zh-cn study into a config-
   git only, never from the working tree.
 
 ### Tiers and overrides
+- A document's translation moment is `ai-initial` whatever its author or subject
+  ([#26](https://github.com/QuantEcon/textstrata/issues/26), decided in
+  [#18](https://github.com/QuantEcon/textstrata/issues/18)): the engine's first commit of a document is the
+  initial translation even when it also carries the sync signature or a bot author, so engine-managed
+  repositories report a meaningful baseline. `engine_strata` entries gain `initial_commits`, the stamped
+  initial drafts per engine version.
 - Trailers are read from git's trailer block (the final paragraph; a `Co-authored-by` in a middle paragraph is
   no longer read), and an empty trailer value no longer swallows the next trailer ([#23](https://github.com/QuantEcon/textstrata/issues/23)). New
   `disclosure.coauthors` (AI co-author address patterns) and `disclosure.negatives` (default `none`) settings;

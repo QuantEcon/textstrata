@@ -15,8 +15,8 @@ Keeping the axes separate is what lets a translator's fix to a code comment be c
 
 Rules are applied in order; the first match wins. Content rules come before author rules, so a machine draft committed under a person's name is still machine.
 
-1. Bot author (other than a declared AI agent), or the machine's sync signature (subject regexes; optionally also a change under the state directory) → `ai-sync`
-2. The document's translation moment → `ai-initial`. Per-commit overrides (a reviewed data file) apply here and may not reclassify rules 1–2.
+1. The document's translation moment → `ai-initial`, whatever its author or subject: the commit that landed the machine's first draft is the initial translation even when it also carries the sync signature or a bot author, as it does in repositories the engine has managed from the start ([#18](https://github.com/QuantEcon/textstrata/issues/18), option A).
+2. Bot author (other than a declared AI agent), or the machine's sync signature (subject regexes; optionally also a change under the state directory) → `ai-sync`. Every sync-signed commit other than a translation moment stays here. Per-commit overrides (a reviewed data file) apply after this rule and may not reclassify rules 1–2.
 3. Disclosed AI assistance — a configured disclosure trailer (`AI-Assisted:`, `Assisted-by:`) whose value is not a declared negative (`none`), a `Co-authored-by:` line whose e-mail or handle matches `disclosure.coauthors` (an AI co-author), or an AI-agent author → `ai-assisted`. Trailers are read from git's own trailer block (`%(trailers:only,unfold)`): the message's final paragraph, accepted when it is all trailers or at least 25% trailer lines including a recognised one (the disclosure keys and `Co-authored-by` are declared recognised, so a disclosure followed by free text still counts). A body line that merely looks like `Key: value`, or a `Co-authored-by:` in a middle paragraph, is not read; before this rule a regex read such lines anywhere in the body. Co-author patterns are matched against the address in `<…>` (or a single-word handle), never the display name. Rule 3 outranks 4–5: an AI co-author on a roster member's commit makes it `ai-assisted`.
 4. Author e-mail (or GitHub noreply handle) resolves to roster role `editor` → `human-editor`
 5. …to role `translator` → `human-translator`. A roster member named in a `Co-authored-by:` trailer on an otherwise non-roster commit is credited (the path for reviewers without accounts), and that member's roster id is what `human_ids` records — never a display name.
@@ -42,7 +42,7 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 | | Metric | Definition |
 |---|---|---|
 | S1 | Composition | prose lines at HEAD by tier of last author (`git blame -w -M`) |
-| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD |
+| S2 | Baseline survival | S1's `ai-initial` share; plus `difflib` similarity of the initial translation to HEAD. In a repository the engine has managed since a document's first translation, the translation moment is the engine's own first draft (its state file's creation, `state-file` strategy), so this is the share of the reader's prose still as the engine first delivered it, and `ai-sync` is what later engine re-syncs replaced. Where the engine took over a document translated before it (pre-engine history), the state file is first written by a later resync, and that resync becomes the moment and so `ai-initial`; a `baseline.overrides` entry corrects such a document |
 | S3 | Derived review state | `machine-only` (no prose-changing roster commit since translation) → `human-touched` → `audit-stale` (≥ `review_state.stale_after_syncs` machine syncs since the last touch) |
 | S4 | Freshness | source commits since the `source-sha` of the state file at HEAD, read from git (only with a source repo and state directory) |
 | F1 | Human churn | prose lines added + deleted by roster-tier commits, per document — also in changed characters; normalise by machine-delivered lines or characters, against the engine strata below |
@@ -54,16 +54,20 @@ All stock metrics count **lines containing the target script**. On raw lines mos
 
 ## Engine-version strata
 
-Each `ai-sync` commit is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
+Each `ai-sync` commit, and each translation-moment (`ai-initial`) commit for which the rule below
+finds a state record, is stamped (`engine_model`, `engine_tool_version` in `commits.jsonl`) from the
 document's state-file history: the record written by the commit or its wave (the first revision
 at-or-after the commit, accepted within two days — exact for the engine's commit modes,
 state-with-document and state-in-an-adjacent-commit), otherwise the record last in force. `run.json` aggregates
-the machine's work per version (`engine_strata`: sync commits, sync document-rows, prose and character
-churn, overwritten prose by prior tier), in order of first appearance, and `overwrites.json` entries carry
-the same stamp.
+the machine's work per version (`engine_strata`: `sync_commits` counts `ai-sync` commits, `sync_document_rows`
+their document-rows, and `initial_commits` stamped initial drafts, so a version that only drafted still
+appears; the remaining totals are re-sync work only: prose and character churn, overwritten prose by prior
+tier), in order of first appearance, and `overwrites.json` entries carry the same stamp.
 A sync with no state record — pre-engine history, or a document the engine does not track — reads
 `unrecorded`; a state file that itself says `model: unknown` keeps that literal value, so the two cases
-stay distinguishable.
+stay distinguishable. An initial draft whose record has only one of `model` and `tool-version` is counted with the other
+`unrecorded`, as a sync would be. An initial draft with no state record (a translation that predates the engine),
+or whose record has neither field, carries no stamp and is not counted in any stratum.
 
 Two counts of sync work are given per stratum. `sync_commits` is the number of distinct sync commits
 with at least one document stamped with that version, so a sync whose documents carry different records
