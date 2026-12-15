@@ -198,23 +198,23 @@ def translation_moment(cfg: Config, repo: Path, prose: Prose, f: str, hist: list
     """The document's translation moment under the configured baseline strategy.
 
     A `baseline.overrides` entry wins regardless of strategy: it is the reviewed
-    correction for a document whose history defeats the rule.
+    correction for a document whose history defeats the rule. One whose prefix
+    matches several commits of the history is ignored, and the strategy decides.
     """
     forced = cfg.baseline.overrides.get(f)
     if forced:
-        t_sha, t_date = None, None
-        for c in hist:
-            if c.sha.startswith(forced):
-                t_sha, t_date = c.sha, c.date
-        if t_sha is None:
+        matched = {c.sha: c.date for c in hist if c.sha.startswith(forced)}
+        if len(matched) == 1:
+            return next(iter(matched.items()))
+        if not matched:
             print(f"  {f}: baseline override {forced} matches no commit in its history; "
                   "treated as untranslated", file=log)
-        matched = sorted({c.sha for c in hist if c.sha.startswith(forced)})
-        if len(matched) > 1:
-            print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
-                  f"({', '.join(m[:12] for m in matched)}); using the newest, {str(t_sha)[:12]}; "
-                  "lengthen the prefix", file=log)
-        return t_sha, t_date
+            return None, None
+        # a prefix that names several commits names none: the reviewed correction is
+        # unreadable, so the configured strategy decides as if it were not there
+        print(f"  {f}: baseline override {forced} matches {len(matched)} commits "
+              f"({', '.join(m[:12] for m in sorted(matched))}) and is ignored; "
+              f"the {cfg.baseline.strategy} rule decides; lengthen the prefix", file=log)
     if cfg.baseline.strategy == "state-file":
         return _state_file_moment(cfg, repo, f, hist, log, taken)
     for c in hist:  # script-jump

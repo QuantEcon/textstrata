@@ -121,6 +121,26 @@ def test_override_without_match_warns(engine_repo, capsys):
     assert "matches no commit" in capsys.readouterr().err
 
 
+def test_ambiguous_baseline_override_is_ignored(engine_repo, capsys):
+    """A prefix matching several commits of the history decides nothing: the strategy does."""
+    from dataclasses import replace
+    repo, shas = engine_repo
+    prefix = shas["sync"][:7]
+    cfg = make_cfg(repo, overrides={"lectures/a.md": prefix})
+    hist = file_history(repo, "lectures/a.md")
+    prose = Prose(ProseConfig())
+    # unambiguous: the override moves the moment from the state file's commit to the sync
+    assert translation_moment(cfg, repo, prose, "lectures/a.md", hist, sys.stderr)[0] == shas["sync"]
+    # a second commit behind the same prefix (colliding SHAs cannot be made to order, so one
+    # is supplied): the override is ignored and the state-file rule decides, as with no override
+    twin = replace(next(c for c in hist if c.sha == shas["sync"]), sha=prefix + "0" * 33)
+    capsys.readouterr()
+    assert translation_moment(cfg, repo, prose, "lectures/a.md", [*hist, twin], sys.stderr)[0] == shas["init"]
+    err = capsys.readouterr().err
+    assert f"baseline override {prefix} matches 2 commits" in err and "is ignored" in err
+    assert "state-file rule decides" in err
+
+
 def test_engine_version_at(engine_repo):
     repo, _shas = engine_repo
     revs = state_timeline(repo, ".translate/state", "lectures/a.md")
