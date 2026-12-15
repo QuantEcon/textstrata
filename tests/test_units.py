@@ -57,7 +57,7 @@ def test_hunks_and_pairs():
 
 
 def test_trailers():
-    t = parse_trailers("Body\n\nCo-authored-by: Humphrey Yang <39026988+HumphreyYang@users.noreply.github.com>\nAI-Assisted: Claude\n")
+    t = parse_trailers("Body\n\nCo-authored-by: Example Editor <12345+ExampleEditor@users.noreply.github.com>\nAI-Assisted: Claude\n")
     assert t["co-authored-by"] and t["ai-assisted"] == ["Claude"]
     # an empty trailer value does not swallow the next trailer
     for empty in ("Reviewed-by: \n", "Reviewed-by:\n"):
@@ -90,7 +90,7 @@ def test_tier_precedence(tmp_path):
     ctx = make_ctx(tmp_path, {"ccc": "human-translator"})
     T = "aaa" * 13 + "a"
     # 1. machine beats everything, even a roster author
-    assert ctx.classify(c("1" * 40, "Humphrey", "ed@example.org", "🌐 [translation-sync] x"), T, False) == "ai-sync"
+    assert ctx.classify(c("1" * 40, "Example", "ed@example.org", "🌐 [translation-sync] x"), T, False) == "ai-sync"
     assert ctx.classify(c("2" * 40, "dependabot[bot]", "d@bots"), T, False) == "ai-sync"
     # 2. the translation moment is AI regardless of committer
     assert ctx.classify(c(T, "Translator", "tr@example.org", "[solow] Translation"), T, False) == "ai-initial"
@@ -115,9 +115,9 @@ def test_tier_precedence(tmp_path):
 
 def test_noreply_handle_resolution():
     r = Roster()
-    p = Person(id="HumphreyYang", role="editor")
-    r.by_handle["humphreyyang"] = p
-    assert r.resolve_email("39026988+HumphreyYang@users.noreply.github.com") is p
+    p = Person(id="ExampleEditor", role="editor")
+    r.by_handle["exampleeditor"] = p
+    assert r.resolve_email("12345+ExampleEditor@users.noreply.github.com") is p
 
 
 def test_baseline_strategy_validated(tmp_path):
@@ -326,7 +326,7 @@ def test_trailer_address():
     assert trailer_address("Claude <noreply@anthropic.com>") == ("email", "noreply@anthropic.com")
     # the address is found wherever it sits, the display name is never returned
     assert trailer_address("Claude Code Bot <noreply@anthropic.com> (via web)") == ("email", "noreply@anthropic.com")
-    assert trailer_address("@HumphreyYang") == ("handle", "HumphreyYang")
+    assert trailer_address("@ExampleEditor") == ("handle", "ExampleEditor")
     assert trailer_address("Claude Code Bot") == ("none", "")
     ctx_cfg = Config(name="t", repo=None, base_dir=None)  # type: ignore[arg-type]
     ctx_cfg.disclosure.coauthors = [r"noreply@anthropic\.com", "Claude"]

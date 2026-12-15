@@ -62,10 +62,10 @@ Each entry must compile as a regular expression; a bad one is a config error.
 
 ```yaml
 people:                       # `reviewers:` is accepted as an alias
-  - id: HumphreyYang          # `handle:` is accepted as an alias
+  - id: a-reviewer            # `handle:` is accepted as an alias
     role: editor              # mapped to a tier via people.roles
-    emails: [39026988+HumphreyYang@users.noreply.github.com, u6474961@anu.edu.au]
-    names: [Humphrey Yang]    # informational only; never used for resolution
+    emails: [12345+a-reviewer@users.noreply.github.com, reviewer@example.org]
+    names: [A. Reviewer]      # informational only; never used for resolution
 ```
 
 Resolution is by e-mail, then by the handle embedded in a GitHub noreply address. Anyone not resolved is `ai-assisted` by default; list unresolved authors from `commits.jsonl` and either add them to the roster or leave them — the default-deny is deliberate.
